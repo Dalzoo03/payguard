@@ -17,6 +17,7 @@ import com.payguard.transaction.MoneyTransactionRepository;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -80,8 +81,13 @@ class ExternalTransferService {
 		return new Requested(tx, external);
 	}
 
-	/** 처리 대상 이벤트를 SKIP LOCKED로 가져와 PROCESSING으로 표시한다. */
-	@Transactional
+	/**
+	 * 처리 대상 이벤트를 SKIP LOCKED로 가져와 PROCESSING으로 표시한다.
+	 * READ COMMITTED로 실행해 레코드 락만 잡는다. REPEATABLE READ에서는 범위 스캔이 idx_outbox_due 끝(supremum)에
+	 * 갭 락을 남기고, claim UPDATE가 바뀐 (status, next_retry_at) 키를 인덱스 끝에 넣으며 insert intention 락을
+	 * 기다리므로, 서로 다른 행을 잡은 작업자끼리 데드락이 났다. 한 행을 한 작업자만 잡는 보장은 행 락과 SKIP LOCKED로 충분하다.
+	 */
+	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public List<Attempt> claimDue(int limit) {
 		Instant now = Instant.now();
 		return outbox.findDueForUpdate(now, limit).stream().map(event -> {
