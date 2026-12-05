@@ -41,24 +41,29 @@ public class MockBankClient implements BankClient {
 	@Override
 	public BankTransferStatus sendTransfer(String externalReferenceId, String toBankCode, String toAccountNumber,
 			long amount) {
-		BankTransferStatus existing = transfers.get(externalReferenceId);
-		if (existing != null) {
-			return existing;
-		}
 		SendScenario scenario = sendScenarios.getOrDefault(externalReferenceId, SendScenario.SUCCESS);
-		switch (scenario) {
-			case TIMEOUT_NOT_RECEIVED -> throw new BankCommunicationException("은행 응답 시간 초과");
-			case FAILED -> transfers.put(externalReferenceId, BankTransferStatus.FAILED);
-			case ACCEPTED_PENDING -> transfers.put(externalReferenceId, BankTransferStatus.PENDING);
-			case SUCCESS, SUCCESS_RESPONSE_LOST -> {
-				transfers.put(externalReferenceId, BankTransferStatus.SUCCESS);
-				executions.computeIfAbsent(externalReferenceId, k -> new AtomicInteger()).incrementAndGet();
+		boolean[] executedNow = { false };
+		// 참조 ID별 기록·실행을 compute 하나로 원자 처리한다. 같은 ID의 동시 요청은 여기서 직렬화되어 한 번만 실행된다.
+		// 미도달 타임아웃은 compute 안에서 예외를 던지므로 아무것도 기록되지 않는다.
+		BankTransferStatus result = transfers.compute(externalReferenceId, (id, existing) -> {
+			if (existing != null) {
+				return existing;
 			}
-		}
-		if (scenario == SendScenario.SUCCESS_RESPONSE_LOST) {
+			return switch (scenario) {
+				case TIMEOUT_NOT_RECEIVED -> throw new BankCommunicationException("은행 응답 시간 초과");
+				case FAILED -> BankTransferStatus.FAILED;
+				case ACCEPTED_PENDING -> BankTransferStatus.PENDING;
+				case SUCCESS, SUCCESS_RESPONSE_LOST -> {
+					executions.computeIfAbsent(id, k -> new AtomicInteger()).incrementAndGet();
+					executedNow[0] = true;
+					yield BankTransferStatus.SUCCESS;
+				}
+			};
+		});
+		if (executedNow[0] && scenario == SendScenario.SUCCESS_RESPONSE_LOST) {
 			throw new BankCommunicationException("은행 응답 시간 초과");
 		}
-		return transfers.get(externalReferenceId);
+		return result;
 	}
 
 	@Override

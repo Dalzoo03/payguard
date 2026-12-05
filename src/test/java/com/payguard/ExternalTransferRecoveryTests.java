@@ -1,6 +1,9 @@
 package com.payguard;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mockingDetails;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.util.List;
@@ -9,6 +12,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,6 +24,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.jayway.jsonpath.JsonPath;
@@ -26,6 +32,8 @@ import com.payguard.bank.MockBankClient;
 import com.payguard.bank.MockBankClient.SendScenario;
 import com.payguard.bank.MockBankClient.StatusScenario;
 import com.payguard.external.OutboxWorker;
+import com.payguard.ledger.LedgerEntry;
+import com.payguard.ledger.LedgerEntryRepository;
 
 /** 스케줄러는 build.gradle에서 꺼 두고 작업자를 직접 호출한다. 기본 최대 시도 횟수는 5회다. */
 @SpringBootTest
@@ -38,6 +46,83 @@ class ExternalTransferRecoveryTests {
 	@Autowired JdbcTemplate jdbc;
 	@Autowired MockBankClient bank;
 	@Autowired OutboxWorker worker;
+	@MockitoSpyBean LedgerEntryRepository ledgerEntries;
+
+	@Test
+	void overlappingLeasesSendingSameReferenceExecuteOnceAndDebitOnce() throws Exception {
+		Funded f = funded(10_000);
+		Req r = req(external(f.owner, f.account, 3_000, key()));
+
+		// lease 만료로 여러 작업자가 같은 참조 ID로 동시에 송금을 요청한 상황.
+		int n = 16;
+		ExecutorService pool = Executors.newFixedThreadPool(n);
+		CountDownLatch start = new CountDownLatch(1);
+		try {
+			List<CompletableFuture<Object>> calls = java.util.stream.IntStream.range(0, n)
+					.mapToObj(i -> CompletableFuture.supplyAsync(() -> {
+						try {
+							start.await();
+						}
+						catch (InterruptedException e) {
+							throw new IllegalStateException(e);
+						}
+						return (Object) bank.sendTransfer(r.ref, "088", "12345678901", 3_000);
+					}, pool)).toList();
+			start.countDown();
+			assertThat(calls.stream().map(CompletableFuture::join).toList()).containsOnly(
+					com.payguard.bank.BankTransferStatus.SUCCESS);
+		}
+		finally {
+			pool.shutdown();
+		}
+		assertThat(bank.executionCount(r.ref)).isEqualTo(1);
+
+		worker.processDue();
+		// 늦게 끝난 작업자의 lease가 만료되어 이벤트가 다시 잡혀도 중복 반영되지 않는다.
+		jdbc.update("UPDATE outbox_events SET status = 'PROCESSING', next_retry_at = '2000-01-01 00:00:00'"
+				+ " WHERE transaction_id = ?", r.tx);
+		worker.processDue();
+
+		assertThat(bank.executionCount(r.ref)).isEqualTo(1);
+		assertThat(txStatus(r.tx)).isEqualTo("COMPLETED");
+		assertThat(ledgerRows(r.tx)).hasSize(2);
+		assertThat(balance(f.account)).isEqualTo(7_000).isEqualTo(ledgerBalance(f.account));
+		assertThat(reserved(f.account)).isZero();
+	}
+
+	@Test
+	void ledgerFailureDuringConfirmationRollsBackEverything() throws Exception {
+		Funded f = funded(10_000);
+		Req r = req(external(f.owner, f.account, 3_000, key()));
+		AtomicBoolean failSecondSave = new AtomicBoolean(true);
+		AtomicInteger saves = new AtomicInteger();
+		var realCall = mockingDetails(ledgerEntries).getMockCreationSettings().getDefaultAnswer();
+		doAnswer(inv -> {
+			if (failSecondSave.get() && saves.incrementAndGet() == 2) {
+				throw new IllegalStateException("원장 저장 실패 주입");
+			}
+			return realCall.answer(inv);
+		}).when(ledgerEntries).save(any(LedgerEntry.class));
+
+		worker.processDue();
+
+		assertThat(saves.get()).isEqualTo(2);
+		assertThat(txStatus(r.tx)).isEqualTo("PENDING_EXTERNAL");
+		assertThat(outboxStatus(r.tx)).as("반영 롤백 후 lease 만료를 기다린다").isEqualTo("PROCESSING");
+		assertThat(balance(f.account)).isEqualTo(10_000).isEqualTo(ledgerBalance(f.account));
+		assertThat(reserved(f.account)).isEqualTo(3_000);
+		assertThat(ledgerRows(r.tx)).isEmpty();
+
+		failSecondSave.set(false);
+		makeDue(r.tx);
+		worker.processDue();
+
+		assertThat(txStatus(r.tx)).isEqualTo("COMPLETED");
+		assertThat(outboxStatus(r.tx)).isEqualTo("COMPLETED");
+		assertThat(bank.executionCount(r.ref)).isEqualTo(1);
+		assertThat(balance(f.account)).isEqualTo(7_000).isEqualTo(ledgerBalance(f.account));
+		assertThat(reserved(f.account)).isZero();
+	}
 
 	@Test
 	void successfulExternalTransferReservesThenConfirms() throws Exception {
