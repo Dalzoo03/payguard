@@ -35,7 +35,16 @@ public class AccountService {
 	}
 
 	public Account findOwned(long accountId, long userId) {
-		Account account = find(accountId);
+		return requireOwner(find(accountId), userId);
+	}
+
+	/** 호출자의 트랜잭션 안에서 계좌 행에 비관적 쓰기 락을 건다. */
+	public Account lock(long accountId) {
+		return accounts.findByIdForUpdate(accountId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "계좌를 찾을 수 없습니다."));
+	}
+
+	public static Account requireOwner(Account account, long userId) {
 		if (account.getUserId() != userId) {
 			throw new ResponseStatusException(HttpStatus.FORBIDDEN, "계좌에 접근할 권한이 없습니다.");
 		}

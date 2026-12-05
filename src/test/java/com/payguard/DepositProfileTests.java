@@ -72,6 +72,7 @@ class DepositProfileTests {
 
 	private static ResultActions deposit(MockMvc mvc, long user, long account) throws Exception {
 		return mvc.perform(post("/api/accounts/{id}/deposits", account).header("X-User-Id", user)
+				.header("Idempotency-Key", UUID.randomUUID().toString())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"amount\":100}"));
 	}
 

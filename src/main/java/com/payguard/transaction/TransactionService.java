@@ -15,7 +15,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * 잔액 변경, 거래 기록, 원장 2건을 하나의 DB 트랜잭션으로 처리한다.
- * 동시 요청에 대한 제어는 아직 없다(로드맵 2단계).
+ * 잔액을 바꾸기 전에 계좌 행에 비관적 쓰기 락(SELECT ... FOR UPDATE)을 건다.
+ * 송금은 데드락을 피하려고 항상 계좌 ID 오름차순으로 락을 획득한다.
  */
 @Service
 class TransactionService {
@@ -33,7 +34,7 @@ class TransactionService {
 
 	@Transactional
 	public MoneyTransaction deposit(long userId, long accountId, long amount) {
-		Account account = accounts.findOwned(accountId, userId);
+		Account account = AccountService.requireOwner(accounts.lock(accountId), userId);
 		account.deposit(amount);
 		MoneyTransaction tx = transactions.save(MoneyTransaction.deposit(accountId, amount));
 		ledger.save(LedgerEntry.systemFundingDebit(tx.getId(), amount));
@@ -46,8 +47,11 @@ class TransactionService {
 		if (fromAccountId == toAccountId) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "같은 계좌로는 송금할 수 없습니다.");
 		}
-		Account from = accounts.findOwned(fromAccountId, userId);
-		Account to = accounts.find(toAccountId);
+		Account first = accounts.lock(Math.min(fromAccountId, toAccountId));
+		Account second = accounts.lock(Math.max(fromAccountId, toAccountId));
+		Account from = first.getId() == fromAccountId ? first : second;
+		Account to = from == first ? second : first;
+		AccountService.requireOwner(from, userId);
 		from.withdraw(amount);
 		to.deposit(amount);
 		MoneyTransaction tx = transactions.save(MoneyTransaction.transfer(fromAccountId, toAccountId, amount));

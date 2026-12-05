@@ -9,14 +9,16 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
+import com.payguard.idempotency.IdempotencyService;
+
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -27,9 +29,11 @@ class TransactionController {
 	private static final int MAX_PAGE = Integer.MAX_VALUE / MAX_SIZE;
 
 	private final TransactionService service;
+	private final IdempotencyService idempotency;
 
-	TransactionController(TransactionService service) {
+	TransactionController(TransactionService service, IdempotencyService idempotency) {
 		this.service = service;
+		this.idempotency = idempotency;
 	}
 
 	record TransferRequest(@NotNull Long fromAccountId, @NotNull Long toAccountId, @NotNull @Positive Long amount) {
@@ -45,10 +49,14 @@ class TransactionController {
 	}
 
 	@PostMapping("/api/transfers/internal")
-	@ResponseStatus(HttpStatus.CREATED)
-	TransactionResponse transfer(@RequestHeader("X-User-Id") long userId, @Valid @RequestBody TransferRequest request) {
-		return TransactionResponse
-				.from(service.transfer(userId, request.fromAccountId(), request.toAccountId(), request.amount()));
+	ResponseEntity<String> transfer(@RequestHeader("X-User-Id") long userId,
+			@RequestHeader(value = IdempotencyService.HEADER, required = false) String idempotencyKey,
+			@Valid @RequestBody TransferRequest request) {
+		String canonical = "POST /api/transfers/internal\n" + request.fromAccountId() + "\n" + request.toAccountId()
+				+ "\n" + request.amount();
+		return idempotency.execute(idempotencyKey, userId, canonical, HttpStatus.CREATED,
+				() -> TransactionResponse.from(
+						service.transfer(userId, request.fromAccountId(), request.toAccountId(), request.amount())));
 	}
 
 	@GetMapping("/api/accounts/{accountId}/transactions")

@@ -326,12 +326,15 @@ class AccountLedgerTests {
 	}
 
 	private ResultActions deposit(long user, long account, String amount) throws Exception {
-		return postJson("/api/accounts/" + account + "/deposits", user, "{\"amount\":" + amount + "}");
+		return mvc.perform(post("/api/accounts/" + account + "/deposits").contentType(MediaType.APPLICATION_JSON)
+				.header("X-User-Id", user).header("Idempotency-Key", UUID.randomUUID().toString())
+				.content("{\"amount\":" + amount + "}"));
 	}
 
 	private ResultActions transfer(long user, long from, long to, String amount) throws Exception {
-		return postJson("/api/transfers/internal", user,
-				"{\"fromAccountId\":" + from + ",\"toAccountId\":" + to + ",\"amount\":" + amount + "}");
+		return mvc.perform(post("/api/transfers/internal").contentType(MediaType.APPLICATION_JSON)
+				.header("X-User-Id", user).header("Idempotency-Key", UUID.randomUUID().toString())
+				.content("{\"fromAccountId\":" + from + ",\"toAccountId\":" + to + ",\"amount\":" + amount + "}"));
 	}
 
 	private ResultActions postJson(String url, Long user, String body) throws Exception {
