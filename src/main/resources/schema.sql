@@ -123,3 +123,31 @@ CREATE TABLE IF NOT EXISTS settlements (
     status VARCHAR(20) NOT NULL DEFAULT 'READY',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 4단계 대사 결과. 일자별 리포트 1건이며 재실행하면 같은 행의 결과를 새로 계산한 값으로 바꾼다.
+-- 대사는 불일치를 기록만 하고 계좌 잔액·원장을 보정하지 않는다.
+CREATE TABLE IF NOT EXISTS reconciliation_reports (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    report_date DATE NOT NULL UNIQUE,
+    mismatch_count BIGINT NOT NULL DEFAULT 0,
+    status VARCHAR(20) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT chk_recon_report_status CHECK (status IN ('RUNNING', 'COMPLETED'))
+);
+
+CREATE TABLE IF NOT EXISTS reconciliation_mismatches (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    report_id BIGINT NOT NULL,
+    mismatch_type VARCHAR(30) NOT NULL,
+    transaction_id BIGINT NULL,
+    account_id BIGINT NULL,
+    external_reference_id VARCHAR(64) NULL,
+    expected_value VARCHAR(40) NULL,
+    actual_value VARCHAR(40) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_recon_mismatch_report (report_id),
+    CONSTRAINT fk_recon_mismatch_report FOREIGN KEY (report_id) REFERENCES reconciliation_reports (id),
+    CONSTRAINT chk_recon_mismatch_type CHECK (
+        mismatch_type IN ('LEDGER_IMBALANCE', 'BALANCE_MISMATCH', 'EXTERNAL_MISMATCH'))
+);
