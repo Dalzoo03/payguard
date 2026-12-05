@@ -33,6 +33,13 @@ class OutboxClaimConcurrencyTests {
 			for (int i = 0; i < n; i++) {
 				txs.add(service.request(fundedUser(), lastAccount, "088", "12345678901", 1_000).transaction().getId());
 			}
+			List<Long> roundEvents = jdbc.queryForList("SELECT id FROM outbox_events WHERE transaction_id IN ("
+					+ String.join(",", txs.stream().map(String::valueOf).toList()) + ")", Long.class);
+			assertThat(roundEvents).hasSize(n);
+			// next_retry_at은 소수초 없는 TIMESTAMP라 MySQL이 반올림해 최대 0.5초 미래로 저장될 수 있다.
+			// 이번 라운드 이벤트를 다른 테스트가 남긴 이벤트보다 앞선 과거 시각으로 당겨, 작업자 n명이 정확히 이 n건을 잡게 한다.
+			jdbc.update("UPDATE outbox_events SET next_retry_at = '1999-01-01 00:00:00' WHERE id IN ("
+					+ String.join(",", roundEvents.stream().map(String::valueOf).toList()) + ")");
 			ExecutorService pool = Executors.newFixedThreadPool(n);
 			CountDownLatch start = new CountDownLatch(1);
 			try {
@@ -49,7 +56,15 @@ class OutboxClaimConcurrencyTests {
 				start.countDown();
 				List<Long> claimed = new ArrayList<>();
 				claims.forEach(c -> c.join().forEach(a -> claimed.add(a.eventId())));
-				assertThat(claimed).doesNotHaveDuplicates();
+				// SKIP LOCKED는 다른 작업자가 잠깐 잠근 행을 건너뛰므로 일부 작업자는 빈 결과를 받을 수 있다(다음 주기에 처리).
+				// 빈 결과로 중복 검증이 통과하지 않도록, 동시 단계에서 최소 한 건은 잡혔는지 확인하고
+				// 남은 이벤트를 순차로 마저 가져와 이번 라운드 이벤트 n건이 모두 정확히 한 번씩 claim됐는지 확인한다.
+				assertThat(claimed).isNotEmpty().doesNotHaveDuplicates();
+				for (int i = 0; i < 100 && !claimed.containsAll(roundEvents); i++) {
+					service.claimDue(1).forEach(a -> claimed.add(a.eventId()));
+				}
+				assertThat(claimed).doesNotHaveDuplicates().containsAll(roundEvents);
+				assertThat(claimed.stream().filter(roundEvents::contains)).hasSize(n);
 			}
 			finally {
 				pool.shutdown();
