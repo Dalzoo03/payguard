@@ -36,8 +36,8 @@ class OutboxClaimConcurrencyTests {
 			List<Long> roundEvents = jdbc.queryForList("SELECT id FROM outbox_events WHERE transaction_id IN ("
 					+ String.join(",", txs.stream().map(String::valueOf).toList()) + ")", Long.class);
 			assertThat(roundEvents).hasSize(n);
-			// next_retry_at은 소수초 없는 TIMESTAMP라 MySQL이 반올림해 최대 0.5초 미래로 저장될 수 있다.
-			// 이번 라운드 이벤트를 다른 테스트가 남긴 이벤트보다 앞선 과거 시각으로 당겨, 작업자 n명이 정확히 이 n건을 잡게 한다.
+			// claim은 next_retry_at, id 순이라 다른 테스트가 남긴 처리 대상 이벤트(예: 2000-01-01로 당겨 둔 이벤트)가 먼저 잡힐 수 있다.
+			// 이번 라운드 이벤트를 그보다 앞선 과거 시각으로 당겨, 순차 drain까지 이 n건이 먼저 claim되게 한다.
 			jdbc.update("UPDATE outbox_events SET next_retry_at = '1999-01-01 00:00:00' WHERE id IN ("
 					+ String.join(",", roundEvents.stream().map(String::valueOf).toList()) + ")");
 			ExecutorService pool = Executors.newFixedThreadPool(n);
