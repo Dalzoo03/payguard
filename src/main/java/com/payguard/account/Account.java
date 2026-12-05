@@ -53,6 +53,35 @@ public class Account {
 		balance -= amount;
 	}
 
+	/** 출금 가능 잔액에서 외부 송금 금액을 예약한다. balance는 확정 시점에 줄어든다. */
+	public void reserve(long amount) {
+		requirePositive(amount);
+		if (amount > getAvailableBalance()) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "잔액이 부족합니다.");
+		}
+		reservedAmount += amount;
+	}
+
+	/** 외부 송금 성공: 예약분을 실제 출금으로 확정한다. */
+	public void confirmReserved(long amount) {
+		requireReserved(amount);
+		balance -= amount;
+		reservedAmount -= amount;
+	}
+
+	/** 외부 송금 실패 확정: 예약만 해제하고 balance는 그대로 둔다. */
+	public void releaseReserved(long amount) {
+		requireReserved(amount);
+		reservedAmount -= amount;
+	}
+
+	private void requireReserved(long amount) {
+		requirePositive(amount);
+		if (amount > reservedAmount || amount > balance) {
+			throw new IllegalStateException("예약 금액보다 큰 금액을 확정하거나 해제할 수 없습니다.");
+		}
+	}
+
 	private static void requirePositive(long amount) {
 		if (amount <= 0) {
 			throw new IllegalArgumentException("amount must be positive");

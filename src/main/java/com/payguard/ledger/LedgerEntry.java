@@ -20,7 +20,7 @@ import org.hibernate.annotations.Immutable;
 public class LedgerEntry {
 
 	public enum AccountCode {
-		USER_ACCOUNT, SYSTEM_FUNDING
+		USER_ACCOUNT, SYSTEM_FUNDING, EXTERNAL_CLEARING
 	}
 
 	public enum EntryType {
@@ -64,6 +64,10 @@ public class LedgerEntry {
 
 	public static LedgerEntry systemFundingDebit(Long transactionId, long amount) {
 		return new LedgerEntry(transactionId, null, AccountCode.SYSTEM_FUNDING, EntryType.DEBIT, amount);
+	}
+
+	public static LedgerEntry externalClearingCredit(Long transactionId, long amount) {
+		return new LedgerEntry(transactionId, null, AccountCode.EXTERNAL_CLEARING, EntryType.CREDIT, amount);
 	}
 
 	public static LedgerEntry debit(Long transactionId, Long accountId, long amount) {
