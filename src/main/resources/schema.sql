@@ -11,12 +11,15 @@ CREATE TABLE IF NOT EXISTS accounts (
     user_id BIGINT NOT NULL,
     account_number VARCHAR(30) NOT NULL UNIQUE,
     balance BIGINT NOT NULL DEFAULT 0,
+    reserved_amount BIGINT NOT NULL DEFAULT 0,
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
     version BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT fk_accounts_user FOREIGN KEY (user_id) REFERENCES users (id),
-    CONSTRAINT chk_accounts_balance_non_negative CHECK (balance >= 0)
+    CONSTRAINT chk_accounts_balance_non_negative CHECK (balance >= 0),
+    CONSTRAINT chk_accounts_reserved_non_negative CHECK (reserved_amount >= 0),
+    CONSTRAINT chk_accounts_balance_covers_reserved CHECK (balance >= reserved_amount)
 );
 
 CREATE TABLE IF NOT EXISTS transactions (
@@ -32,6 +35,26 @@ CREATE TABLE IF NOT EXISTS transactions (
     CONSTRAINT fk_tx_from_account FOREIGN KEY (from_account_id) REFERENCES accounts (id),
     CONSTRAINT fk_tx_to_account FOREIGN KEY (to_account_id) REFERENCES accounts (id),
     CONSTRAINT chk_tx_amount_positive CHECK (amount > 0)
+);
+
+-- 불변(append-only) 원장: 수정·삭제하지 않는다.
+CREATE TABLE IF NOT EXISTS ledger_entries (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    transaction_id BIGINT NOT NULL,
+    account_id BIGINT NULL,
+    account_code VARCHAR(20) NOT NULL,
+    entry_type VARCHAR(10) NOT NULL,
+    amount BIGINT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_ledger_account (account_id),
+    CONSTRAINT fk_ledger_transaction FOREIGN KEY (transaction_id) REFERENCES transactions (id),
+    CONSTRAINT fk_ledger_account FOREIGN KEY (account_id) REFERENCES accounts (id),
+    CONSTRAINT chk_ledger_account_code CHECK (
+        (account_code = 'USER_ACCOUNT' AND account_id IS NOT NULL)
+        OR (account_code = 'SYSTEM_FUNDING' AND account_id IS NULL)
+    ),
+    CONSTRAINT chk_ledger_entry_type CHECK (entry_type IN ('DEBIT', 'CREDIT')),
+    CONSTRAINT chk_ledger_amount_positive CHECK (amount > 0)
 );
 
 CREATE TABLE IF NOT EXISTS idempotency_keys (

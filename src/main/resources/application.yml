@@ -17,6 +17,10 @@ spring:
         format_sql: true
         default_batch_fetch_size: 100
 
+  jackson:
+    deserialization:
+      accept-float-as-int: false # 소수 금액이 정수로 잘리는 것을 막는다.
+
   sql:
     init:
       mode: always
