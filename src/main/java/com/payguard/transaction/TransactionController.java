@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.List;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
@@ -13,19 +15,21 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class TransactionController {
 
+	private static final int MAX_SIZE = 100;
+	// offset(page * size)이 int 범위를 넘지 않도록 제한한다.
+	private static final int MAX_PAGE = Integer.MAX_VALUE / MAX_SIZE;
+
 	private final TransactionService service;
 
 	TransactionController(TransactionService service) {
 		this.service = service;
-	}
-
-	record DepositRequest(@NotNull @Positive Long amount) {
 	}
 
 	record TransferRequest(@NotNull Long fromAccountId, @NotNull Long toAccountId, @NotNull @Positive Long amount) {
@@ -40,13 +44,6 @@ class TransactionController {
 		}
 	}
 
-	@PostMapping("/api/accounts/{accountId}/deposits")
-	@ResponseStatus(HttpStatus.CREATED)
-	TransactionResponse deposit(@RequestHeader("X-User-Id") long userId, @PathVariable long accountId,
-			@Valid @RequestBody DepositRequest request) {
-		return TransactionResponse.from(service.deposit(userId, accountId, request.amount()));
-	}
-
 	@PostMapping("/api/transfers/internal")
 	@ResponseStatus(HttpStatus.CREATED)
 	TransactionResponse transfer(@RequestHeader("X-User-Id") long userId, @Valid @RequestBody TransferRequest request) {
@@ -55,7 +52,9 @@ class TransactionController {
 	}
 
 	@GetMapping("/api/accounts/{accountId}/transactions")
-	List<TransactionResponse> history(@RequestHeader("X-User-Id") long userId, @PathVariable long accountId) {
-		return service.history(userId, accountId).stream().map(TransactionResponse::from).toList();
+	List<TransactionResponse> history(@RequestHeader("X-User-Id") long userId, @PathVariable long accountId,
+			@RequestParam(defaultValue = "0") @Min(0) @Max(MAX_PAGE) int page,
+			@RequestParam(defaultValue = "20") @Min(1) @Max(MAX_SIZE) int size) {
+		return service.history(userId, accountId, page, size).stream().map(TransactionResponse::from).toList();
 	}
 }

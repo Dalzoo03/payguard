@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -169,21 +170,92 @@ class AccountLedgerTests {
 	}
 
 	@Test
+	void historyIsPagedWithDefaultSizeTwentyAndMaxHundred() throws Exception {
+		long user = createUser();
+		long account = createAccount(user);
+		List<Long> newestFirst = new ArrayList<>();
+		for (int i = 0; i < 21; i++) {
+			newestFirst.add(0, id(deposit(user, account, "1")));
+		}
+
+		assertThat(historyIds(user, account, "")).isEqualTo(newestFirst.subList(0, 20));
+		assertThat(historyIds(user, account, "?page=1")).isEqualTo(newestFirst.subList(20, 21));
+		assertThat(historyIds(user, account, "?page=2")).isEmpty();
+		assertThat(historyIds(user, account, "?size=1")).isEqualTo(newestFirst.subList(0, 1));
+		assertThat(historyIds(user, account, "?size=100")).isEqualTo(newestFirst);
+		assertThat(historyIds(user, account, "?page=" + Integer.MAX_VALUE / 100 + "&size=100")).isEmpty();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "page=-1", "size=0", "size=-1", "size=101", "page=2147483647&size=100", "size=abc" })
+	void invalidPageRequestIsRejected(String query) throws Exception {
+		long user = createUser();
+		long account = createAccount(user);
+
+		mvc.perform(get("/api/accounts/" + account + "/transactions?" + query).header("X-User-Id", user))
+				.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void historyOrdersByCreatedAtThenIdAcrossPages() throws Exception {
+		long user = createUser();
+		long account = createAccount(user);
+		long first = id(deposit(user, account, "1"));
+		long second = id(deposit(user, account, "1"));
+		long third = id(deposit(user, account, "1"));
+		long fourth = id(deposit(user, account, "1"));
+		jdbc.update("UPDATE transactions SET created_at = '2026-01-01 00:00:00' WHERE to_account_id = ?", account);
+		// id가 가장 작아도 시각이 늦으면 먼저 나와야 한다.
+		jdbc.update("UPDATE transactions SET created_at = '2026-01-02 00:00:00' WHERE id = ?", first);
+
+		assertThat(historyIds(user, account, "?size=2")).containsExactly(first, fourth);
+		assertThat(historyIds(user, account, "?page=1&size=2")).containsExactly(third, second);
+	}
+
+	@Test
+	void depositOverflowChangesNothing() throws Exception {
+		Fixture f = fundedPair();
+		jdbc.update("UPDATE accounts SET balance = ? WHERE id = ?", Long.MAX_VALUE, f.from);
+
+		assertUnchanged(f, () -> deposit(f.owner, f.from, "1").andExpect(status().isConflict()));
+	}
+
+	@Test
 	void failureWhileWritingSecondLedgerEntryRollsBackEverything() throws Exception {
 		Fixture f = fundedPair();
 
 		assertUnchanged(f, () -> {
-			var saves = new AtomicInteger();
-			var realCall = mockingDetails(ledgerEntries).getMockCreationSettings().getDefaultAnswer();
-			doAnswer(invocation -> {
-				if (saves.incrementAndGet() == 2) {
-					throw new IllegalStateException("injected");
-				}
-				return realCall.answer(invocation);
-			}).when(ledgerEntries).save(any());
-			assertThatThrownBy(() -> transfer(f.owner, f.from, f.to, "100"))
-					.hasRootCauseMessage("injected");
+			failOnSecondLedgerSave();
+			assertThatThrownBy(() -> transfer(f.owner, f.from, f.to, "100")).hasRootCauseMessage("injected");
 		});
+	}
+
+	@Test
+	void depositFailureWhileWritingSecondLedgerEntryRollsBackEverything() throws Exception {
+		Fixture f = fundedPair();
+
+		assertUnchanged(f, () -> {
+			failOnSecondLedgerSave();
+			assertThatThrownBy(() -> deposit(f.owner, f.from, "100")).hasRootCauseMessage("injected");
+		});
+	}
+
+	private void failOnSecondLedgerSave() {
+		var saves = new AtomicInteger();
+		var realCall = mockingDetails(ledgerEntries).getMockCreationSettings().getDefaultAnswer();
+		doAnswer(invocation -> {
+			if (saves.incrementAndGet() == 2) {
+				throw new IllegalStateException("injected");
+			}
+			return realCall.answer(invocation);
+		}).when(ledgerEntries).save(any());
+	}
+
+	private List<Long> historyIds(long user, long account, String query) throws Exception {
+		String body = mvc.perform(get("/api/accounts/" + account + "/transactions" + query).header("X-User-Id", user))
+				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+		List<Number> ids = JsonPath.read(body, "$[*].id");
+		return ids.stream().map(Number::longValue).toList();
 	}
 
 	record Fixture(long owner, long from, long to) {

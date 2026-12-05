@@ -7,6 +7,7 @@ import com.payguard.account.AccountService;
 import com.payguard.ledger.LedgerEntry;
 import com.payguard.ledger.LedgerEntryRepository;
 
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,8 +57,8 @@ class TransactionService {
 	}
 
 	@Transactional(readOnly = true)
-	public List<MoneyTransaction> history(long userId, long accountId) {
+	public List<MoneyTransaction> history(long userId, long accountId, int page, int size) {
 		accounts.findOwned(accountId, userId);
-		return transactions.findHistory(accountId);
+		return transactions.findHistory(accountId, PageRequest.of(page, size));
 	}
 }
