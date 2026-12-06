@@ -1,5 +1,6 @@
 package com.payguard.external;
 
+import com.payguard.auth.AuthenticatedUser;
 import java.time.Instant;
 
 import jakarta.validation.Valid;
@@ -41,7 +42,7 @@ class ExternalTransferController {
 
 	/** 자금을 예약하고 접수만 한다(202). 같은 Idempotency-Key 재요청은 저장된 접수 응답을 그대로 돌려준다. */
 	@PostMapping("/api/transfers/external")
-	ResponseEntity<String> transfer(@RequestHeader("X-User-Id") long userId,
+	ResponseEntity<String> transfer(@AuthenticatedUser long userId,
 			@RequestHeader(value = IdempotencyService.HEADER, required = false) String idempotencyKey,
 			@Valid @RequestBody ExternalTransferRequest request) {
 		String canonical = "POST /api/transfers/external\n" + request.fromAccountId() + "\n" + request.toBankCode()

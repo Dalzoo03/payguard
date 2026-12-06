@@ -17,18 +17,19 @@ public class User {
 
 	private String email;
 
-	// 1단계에는 인증이 없으므로 로그인할 수 없는 값을 저장한다.
+	// BCrypt 해시. 인증 도입 전 가입자는 "!"라 로그인할 수 없다.
 	@Column(name = "password_hash")
-	private String passwordHash = "!";
+	private String passwordHash;
 
 	private String name;
 
 	protected User() {
 	}
 
-	User(String email, String name) {
+	User(String email, String name, String passwordHash) {
 		this.email = email;
 		this.name = name;
+		this.passwordHash = passwordHash;
 	}
 
 	public Long getId() {
@@ -37,6 +38,10 @@ public class User {
 
 	public String getEmail() {
 		return email;
+	}
+
+	String getPasswordHash() {
+		return passwordHash;
 	}
 
 	public String getName() {

@@ -209,12 +209,11 @@ class SettlementReconciliationTests {
 	}
 
 	private long user() throws Exception {
-		return id(mvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"email\":\"" + UUID.randomUUID() + "@test.local\",\"name\":\"t\"}")).andReturn().getResponse());
+		return TestAuth.register(mvc);
 	}
 
 	private long account(long user) throws Exception {
-		return id(mvc.perform(post("/api/accounts").header("X-User-Id", user)).andReturn().getResponse());
+		return id(mvc.perform(post("/api/accounts").header("Authorization", TestAuth.bearer(user))).andReturn().getResponse());
 	}
 
 	private MockHttpServletResponse deposit(long user, long account, long amount) throws Exception {
@@ -228,7 +227,7 @@ class SettlementReconciliationTests {
 
 	private MockHttpServletResponse call(String path, long user, String body) throws Exception {
 		return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
-				.contentType(MediaType.APPLICATION_JSON).header("X-User-Id", user)
+				.contentType(MediaType.APPLICATION_JSON).header("Authorization", TestAuth.bearer(user))
 				.header("Idempotency-Key", UUID.randomUUID().toString()).content(body)).andReturn().getResponse();
 	}
 

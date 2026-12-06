@@ -33,6 +33,12 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
 
+payguard:
+  jwt:
+    # 로컬 개발용 기본값이다. 운영에서는 반드시 JWT_SECRET(32바이트 이상)으로 교체한다.
+    secret: ${JWT_SECRET:local-dev-only-jwt-secret-change-me-0123456789}
+    ttl: ${JWT_TTL:30m}
+
 management:
   endpoints:
     web:

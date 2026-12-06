@@ -1,10 +1,10 @@
 package com.payguard.account;
 
+import com.payguard.auth.AuthenticatedUser;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -29,12 +29,12 @@ class AccountController {
 
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
-	AccountResponse open(@RequestHeader("X-User-Id") long userId) {
+	AccountResponse open(@AuthenticatedUser long userId) {
 		return AccountResponse.from(accounts.open(userId));
 	}
 
 	@GetMapping("/{accountId}")
-	AccountResponse get(@RequestHeader("X-User-Id") long userId, @PathVariable long accountId) {
+	AccountResponse get(@AuthenticatedUser long userId, @PathVariable long accountId) {
 		return AccountResponse.from(accounts.findOwned(accountId, userId));
 	}
 }

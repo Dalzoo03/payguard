@@ -1,5 +1,6 @@
 package com.payguard.transaction;
 
+import com.payguard.auth.AuthenticatedUser;
 import java.time.Instant;
 import java.util.List;
 
@@ -49,7 +50,7 @@ class TransactionController {
 	}
 
 	@PostMapping("/api/transfers/internal")
-	ResponseEntity<String> transfer(@RequestHeader("X-User-Id") long userId,
+	ResponseEntity<String> transfer(@AuthenticatedUser long userId,
 			@RequestHeader(value = IdempotencyService.HEADER, required = false) String idempotencyKey,
 			@Valid @RequestBody TransferRequest request) {
 		String canonical = "POST /api/transfers/internal\n" + request.fromAccountId() + "\n" + request.toAccountId()
@@ -60,7 +61,7 @@ class TransactionController {
 	}
 
 	@GetMapping("/api/accounts/{accountId}/transactions")
-	List<TransactionResponse> history(@RequestHeader("X-User-Id") long userId, @PathVariable long accountId,
+	List<TransactionResponse> history(@AuthenticatedUser long userId, @PathVariable long accountId,
 			@RequestParam(defaultValue = "0") @Min(0) @Max(MAX_PAGE) int page,
 			@RequestParam(defaultValue = "20") @Min(1) @Max(MAX_SIZE) int size) {
 		return service.history(userId, accountId, page, size).stream().map(TransactionResponse::from).toList();

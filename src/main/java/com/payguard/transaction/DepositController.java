@@ -1,5 +1,6 @@
 package com.payguard.transaction;
 
+import com.payguard.auth.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -34,7 +35,7 @@ class DepositController {
 	}
 
 	@PostMapping("/api/accounts/{accountId}/deposits")
-	ResponseEntity<String> deposit(@RequestHeader("X-User-Id") long userId,
+	ResponseEntity<String> deposit(@AuthenticatedUser long userId,
 			@RequestHeader(value = IdempotencyService.HEADER, required = false) String idempotencyKey,
 			@PathVariable long accountId, @Valid @RequestBody DepositRequest request) {
 		String canonical = "POST /api/accounts/" + accountId + "/deposits\n" + request.amount();
