@@ -32,6 +32,9 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # 캐시는 Fail-Open이다. Redis가 멈춰도 요청이 오래 묶이지 않도록 짧게 둔다.
+      timeout: ${REDIS_TIMEOUT:500ms}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:500ms}
 
 payguard:
   jwt:

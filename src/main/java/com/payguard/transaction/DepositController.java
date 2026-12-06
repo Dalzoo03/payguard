@@ -5,7 +5,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
-import com.payguard.transaction.TransactionController.TransactionResponse;
 
 import org.springframework.context.annotation.Profile;
 import com.payguard.idempotency.IdempotencyService;
