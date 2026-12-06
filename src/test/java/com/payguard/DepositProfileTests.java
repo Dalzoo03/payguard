@@ -22,7 +22,7 @@ import com.jayway.jsonpath.JsonPath;
 class DepositProfileTests {
 
 	@Nested
-	@SpringBootTest
+	@SpringBootTest(properties = "payguard.jwt.secret=prod-profile-test-secret-0123456789abcdef")
 	@AutoConfigureMockMvc
 	@ActiveProfiles("prod")
 	class Prod {

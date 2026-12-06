@@ -35,8 +35,8 @@ spring:
 
 payguard:
   jwt:
-    # 로컬 개발용 기본값이다. 운영에서는 반드시 JWT_SECRET(32바이트 이상)으로 교체한다.
-    secret: ${JWT_SECRET:local-dev-only-jwt-secret-change-me-0123456789}
+    # 기본값이 없다. local/test 외 프로필에서 JWT_SECRET(32바이트 이상)이 없으면 기동에 실패한다.
+    secret: ${JWT_SECRET}
     ttl: ${JWT_TTL:30m}
 
 management:
@@ -44,3 +44,14 @@ management:
     web:
       exposure:
         include: health,info,metrics,prometheus
+
+---
+# 로컬 개발·테스트 전용 서명 키 기본값. 운영 프로필에는 적용되지 않는다.
+spring:
+  config:
+    activate:
+      on-profile: local | test
+
+payguard:
+  jwt:
+    secret: ${JWT_SECRET:local-dev-only-jwt-secret-change-me-0123456789}
