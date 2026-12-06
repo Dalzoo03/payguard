@@ -22,7 +22,7 @@ import com.jayway.jsonpath.JsonPath;
 class DepositProfileTests {
 
 	@Nested
-	@SpringBootTest
+	@SpringBootTest(properties = "payguard.jwt.secret=prod-profile-test-secret-0123456789abcdef")
 	@AutoConfigureMockMvc
 	@ActiveProfiles("prod")
 	class Prod {
@@ -36,10 +36,10 @@ class DepositProfileTests {
 
 			deposit(mvc, user, account).andExpect(status().isNotFound());
 
-			mvc.perform(get("/api/accounts/{id}", account).header("X-User-Id", user))
+			mvc.perform(get("/api/accounts/{id}", account).header("Authorization", TestAuth.bearer(user)))
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.balance").value(0));
-			mvc.perform(get("/api/accounts/{id}/transactions", account).header("X-User-Id", user))
+			mvc.perform(get("/api/accounts/{id}/transactions", account).header("Authorization", TestAuth.bearer(user)))
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.length()").value(0));
 		}
@@ -62,16 +62,15 @@ class DepositProfileTests {
 	}
 
 	private static long createUser(MockMvc mvc) throws Exception {
-		return id(mvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"email\":\"" + UUID.randomUUID() + "@test.local\",\"name\":\"t\"}")));
+		return TestAuth.register(mvc);
 	}
 
 	private static long createAccount(MockMvc mvc, long user) throws Exception {
-		return id(mvc.perform(post("/api/accounts").header("X-User-Id", user)));
+		return id(mvc.perform(post("/api/accounts").header("Authorization", TestAuth.bearer(user))));
 	}
 
 	private static ResultActions deposit(MockMvc mvc, long user, long account) throws Exception {
-		return mvc.perform(post("/api/accounts/{id}/deposits", account).header("X-User-Id", user)
+		return mvc.perform(post("/api/accounts/{id}/deposits", account).header("Authorization", TestAuth.bearer(user))
 				.header("Idempotency-Key", UUID.randomUUID().toString())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"amount\":100}"));
 	}

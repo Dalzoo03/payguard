@@ -29,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.jayway.jsonpath.JsonPath;
+import com.payguard.auth.JwtTokenProvider;
 import com.payguard.ledger.LedgerEntryRepository;
 
 @SpringBootTest
@@ -37,6 +38,7 @@ class AccountLedgerTests {
 
 	@Autowired MockMvc mvc;
 	@Autowired JdbcTemplate jdbc;
+	@Autowired JwtTokenProvider tokens;
 	@MockitoSpyBean LedgerEntryRepository ledgerEntries;
 
 	@Test
@@ -81,7 +83,7 @@ class AccountLedgerTests {
 		deposit(alice, from, "500").andExpect(status().isCreated());
 		transfer(alice, from, to, "200").andExpect(status().isCreated());
 
-		mvc.perform(get("/api/accounts/{id}/transactions", from).header("X-User-Id", alice))
+		mvc.perform(get("/api/accounts/{id}/transactions", from).header("Authorization", TestAuth.bearer(alice)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.length()").value(2))
 				.andExpect(jsonPath("$[0].type").value("TRANSFER"))
@@ -137,7 +139,7 @@ class AccountLedgerTests {
 			transfer(stranger, f.from, f.to, "100").andExpect(status().isForbidden());
 			deposit(stranger, f.from, "100").andExpect(status().isForbidden());
 			getAccount(stranger, f.from).andExpect(status().isForbidden());
-			mvc.perform(get("/api/accounts/{id}/transactions", f.from).header("X-User-Id", stranger))
+			mvc.perform(get("/api/accounts/{id}/transactions", f.from).header("Authorization", TestAuth.bearer(stranger)))
 					.andExpect(status().isForbidden());
 		});
 	}
@@ -148,15 +150,16 @@ class AccountLedgerTests {
 
 		assertUnchanged(f, () -> {
 			transfer(f.owner, f.from, Long.MAX_VALUE, "100").andExpect(status().isNotFound());
-			mvc.perform(get("/api/accounts/{id}", f.from)).andExpect(status().isBadRequest());
-			mvc.perform(post("/api/accounts").header("X-User-Id", Long.MAX_VALUE))
+			mvc.perform(get("/api/accounts/{id}", f.from)).andExpect(status().isUnauthorized());
+			// 서명은 유효하지만 존재하지 않는 사용자의 토큰
+			mvc.perform(post("/api/accounts").header("Authorization", "Bearer " + tokens.issue(Long.MAX_VALUE)))
 					.andExpect(status().isNotFound());
 		});
 	}
 
 	@Test
 	void duplicateEmailIsRejected() throws Exception {
-		String body = "{\"email\":\"" + UUID.randomUUID() + "@test.local\",\"name\":\"t\"}";
+		String body = "{\"email\":\"" + UUID.randomUUID() + "@test.local\",\"name\":\"t\",\"password\":\"password-1\"}";
 		postJson("/api/users", null, body).andExpect(status().isCreated());
 		postJson("/api/users", null, body).andExpect(status().isConflict());
 	}
@@ -192,7 +195,7 @@ class AccountLedgerTests {
 		long user = createUser();
 		long account = createAccount(user);
 
-		mvc.perform(get("/api/accounts/" + account + "/transactions?" + query).header("X-User-Id", user))
+		mvc.perform(get("/api/accounts/" + account + "/transactions?" + query).header("Authorization", TestAuth.bearer(user)))
 				.andExpect(status().isBadRequest());
 	}
 
@@ -252,7 +255,7 @@ class AccountLedgerTests {
 	}
 
 	private List<Long> historyIds(long user, long account, String query) throws Exception {
-		String body = mvc.perform(get("/api/accounts/" + account + "/transactions" + query).header("X-User-Id", user))
+		String body = mvc.perform(get("/api/accounts/" + account + "/transactions" + query).header("Authorization", TestAuth.bearer(user)))
 				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 		List<Number> ids = JsonPath.read(body, "$[*].id");
 		return ids.stream().map(Number::longValue).toList();
@@ -308,8 +311,7 @@ class AccountLedgerTests {
 	}
 
 	private long createUser() throws Exception {
-		return id(postJson("/api/users", null,
-				"{\"email\":\"" + UUID.randomUUID() + "@test.local\",\"name\":\"t\"}"));
+		return TestAuth.register(mvc);
 	}
 
 	private long createAccount(long user) throws Exception {
@@ -322,25 +324,25 @@ class AccountLedgerTests {
 	}
 
 	private ResultActions getAccount(long user, long account) throws Exception {
-		return mvc.perform(get("/api/accounts/{id}", account).header("X-User-Id", user));
+		return mvc.perform(get("/api/accounts/{id}", account).header("Authorization", TestAuth.bearer(user)));
 	}
 
 	private ResultActions deposit(long user, long account, String amount) throws Exception {
 		return mvc.perform(post("/api/accounts/" + account + "/deposits").contentType(MediaType.APPLICATION_JSON)
-				.header("X-User-Id", user).header("Idempotency-Key", UUID.randomUUID().toString())
+				.header("Authorization", TestAuth.bearer(user)).header("Idempotency-Key", UUID.randomUUID().toString())
 				.content("{\"amount\":" + amount + "}"));
 	}
 
 	private ResultActions transfer(long user, long from, long to, String amount) throws Exception {
 		return mvc.perform(post("/api/transfers/internal").contentType(MediaType.APPLICATION_JSON)
-				.header("X-User-Id", user).header("Idempotency-Key", UUID.randomUUID().toString())
+				.header("Authorization", TestAuth.bearer(user)).header("Idempotency-Key", UUID.randomUUID().toString())
 				.content("{\"fromAccountId\":" + from + ",\"toAccountId\":" + to + ",\"amount\":" + amount + "}"));
 	}
 
 	private ResultActions postJson(String url, Long user, String body) throws Exception {
 		var request = post(url).contentType(MediaType.APPLICATION_JSON).content(body);
 		if (user != null) {
-			request.header("X-User-Id", user);
+			request.header("Authorization", TestAuth.bearer(user));
 		}
 		return mvc.perform(request);
 	}

@@ -320,9 +320,9 @@ class ExternalTransferRecoveryTests {
 
 	private Funded funded(long amount) throws Exception {
 		long owner = createUser();
-		long account = id(mvc.perform(post("/api/accounts").header("X-User-Id", owner)).andReturn().getResponse());
+		long account = id(mvc.perform(post("/api/accounts").header("Authorization", TestAuth.bearer(owner))).andReturn().getResponse());
 		MockHttpServletResponse deposit = mvc.perform(post("/api/accounts/" + account + "/deposits")
-				.contentType(MediaType.APPLICATION_JSON).header("X-User-Id", owner).header("Idempotency-Key", key())
+				.contentType(MediaType.APPLICATION_JSON).header("Authorization", TestAuth.bearer(owner)).header("Idempotency-Key", key())
 				.content("{\"amount\":" + amount + "}")).andReturn().getResponse();
 		assertThat(deposit.getStatus()).isEqualTo(201);
 		return new Funded(owner, account);
@@ -335,7 +335,7 @@ class ExternalTransferRecoveryTests {
 
 	private MockHttpServletResponse send(long user, String key, String body) throws Exception {
 		var request = post("/api/transfers/external").contentType(MediaType.APPLICATION_JSON)
-				.header("X-User-Id", user).content(body);
+				.header("Authorization", TestAuth.bearer(user)).content(body);
 		if (key != null) {
 			request.header("Idempotency-Key", key);
 		}
@@ -385,8 +385,7 @@ class ExternalTransferRecoveryTests {
 	}
 
 	private long createUser() throws Exception {
-		return id(mvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"email\":\"" + UUID.randomUUID() + "@test.local\",\"name\":\"t\"}")).andReturn().getResponse());
+		return TestAuth.register(mvc);
 	}
 
 	private static long id(MockHttpServletResponse response) throws Exception {

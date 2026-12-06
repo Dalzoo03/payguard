@@ -1,6 +1,6 @@
 package com.payguard.transaction;
 
-import java.time.Instant;
+import com.payguard.auth.AuthenticatedUser;
 import java.util.List;
 
 import jakarta.validation.Valid;
@@ -39,17 +39,8 @@ class TransactionController {
 	record TransferRequest(@NotNull Long fromAccountId, @NotNull Long toAccountId, @NotNull @Positive Long amount) {
 	}
 
-	record TransactionResponse(Long id, MoneyTransaction.Type type, MoneyTransaction.Status status,
-			Long fromAccountId, Long toAccountId, long amount, Instant createdAt) {
-
-		static TransactionResponse from(MoneyTransaction t) {
-			return new TransactionResponse(t.getId(), t.getType(), t.getStatus(), t.getFromAccountId(),
-					t.getToAccountId(), t.getAmount(), t.getCreatedAt());
-		}
-	}
-
 	@PostMapping("/api/transfers/internal")
-	ResponseEntity<String> transfer(@RequestHeader("X-User-Id") long userId,
+	ResponseEntity<String> transfer(@AuthenticatedUser long userId,
 			@RequestHeader(value = IdempotencyService.HEADER, required = false) String idempotencyKey,
 			@Valid @RequestBody TransferRequest request) {
 		String canonical = "POST /api/transfers/internal\n" + request.fromAccountId() + "\n" + request.toAccountId()
@@ -60,9 +51,9 @@ class TransactionController {
 	}
 
 	@GetMapping("/api/accounts/{accountId}/transactions")
-	List<TransactionResponse> history(@RequestHeader("X-User-Id") long userId, @PathVariable long accountId,
+	List<TransactionResponse> history(@AuthenticatedUser long userId, @PathVariable long accountId,
 			@RequestParam(defaultValue = "0") @Min(0) @Max(MAX_PAGE) int page,
 			@RequestParam(defaultValue = "20") @Min(1) @Max(MAX_SIZE) int size) {
-		return service.history(userId, accountId, page, size).stream().map(TransactionResponse::from).toList();
+		return service.history(userId, accountId, page, size);
 	}
 }

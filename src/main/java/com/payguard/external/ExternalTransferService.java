@@ -14,6 +14,7 @@ import com.payguard.ledger.LedgerEntry;
 import com.payguard.ledger.LedgerEntryRepository;
 import com.payguard.transaction.MoneyTransaction;
 import com.payguard.transaction.MoneyTransactionRepository;
+import com.payguard.transaction.TransactionHistoryCache;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -39,13 +40,14 @@ class ExternalTransferService {
 	private final OutboxEventRepository outbox;
 	private final LedgerEntryRepository ledger;
 	private final EntityManager em;
+	private final TransactionHistoryCache historyCache;
 	private final int maxAttempts;
 	private final long retryDelaySeconds;
 	private final long leaseSeconds;
 
 	ExternalTransferService(AccountService accounts, MoneyTransactionRepository transactions,
 			ExternalTransferRepository externals, OutboxEventRepository outbox, LedgerEntryRepository ledger,
-			EntityManager em, @Value("${payguard.outbox.max-attempts:5}") int maxAttempts,
+			EntityManager em, TransactionHistoryCache historyCache, @Value("${payguard.outbox.max-attempts:5}") int maxAttempts,
 			@Value("${payguard.outbox.retry-delay-seconds:30}") long retryDelaySeconds,
 			@Value("${payguard.outbox.lease-seconds:60}") long leaseSeconds) {
 		this.accounts = accounts;
@@ -54,6 +56,7 @@ class ExternalTransferService {
 		this.outbox = outbox;
 		this.ledger = ledger;
 		this.em = em;
+		this.historyCache = historyCache;
 		this.maxAttempts = maxAttempts;
 		this.retryDelaySeconds = retryDelaySeconds;
 		this.leaseSeconds = leaseSeconds;
@@ -78,6 +81,7 @@ class ExternalTransferService {
 				.save(new ExternalTransfer(tx.getId(), referenceId, toBankCode, toAccountNumber));
 		// TIMESTAMP 컬럼은 소수 초를 반올림하므로 미래 시각으로 저장되지 않게 초 단위로 내린다.
 		outbox.save(OutboxEvent.externalTransferRequested(tx.getId(), Instant.now().truncatedTo(ChronoUnit.SECONDS)));
+		historyCache.evictAfterCommit(fromAccountId);
 		return new Requested(tx, external);
 	}
 
@@ -121,14 +125,17 @@ class ExternalTransferService {
 			ledger.save(LedgerEntry.debit(tx.getId(), account.getId(), tx.getAmount()));
 			ledger.save(LedgerEntry.externalClearingCredit(tx.getId(), tx.getAmount()));
 			event.complete();
+			historyCache.evictAfterCommit(account.getId());
 		}
 		else if (result == BankTransferStatus.FAILED) {
 			account.releaseReserved(tx.getAmount());
 			tx.failExternal();
 			event.complete();
+			historyCache.evictAfterCommit(account.getId());
 		}
 		else if (!event.scheduleRetry(Instant.now().plusSeconds(retryDelaySeconds), maxAttempts)) {
 			tx.markManualReview();
+			historyCache.evictAfterCommit(account.getId());
 		}
 	}
 }

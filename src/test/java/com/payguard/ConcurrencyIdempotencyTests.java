@@ -229,7 +229,7 @@ class ConcurrencyIdempotencyTests {
 	}
 
 	private MockHttpServletResponse send(String url, long user, String key, String body) throws Exception {
-		var request = post(url).contentType(MediaType.APPLICATION_JSON).header("X-User-Id", user).content(body);
+		var request = post(url).contentType(MediaType.APPLICATION_JSON).header("Authorization", TestAuth.bearer(user)).content(body);
 		if (key != null) {
 			request.header("Idempotency-Key", key);
 		}
@@ -237,12 +237,11 @@ class ConcurrencyIdempotencyTests {
 	}
 
 	private long createUser() throws Exception {
-		return id(mvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"email\":\"" + UUID.randomUUID() + "@test.local\",\"name\":\"t\"}")).andReturn().getResponse());
+		return TestAuth.register(mvc);
 	}
 
 	private long createAccount(long user) throws Exception {
-		return id(mvc.perform(post("/api/accounts").header("X-User-Id", user)).andReturn().getResponse());
+		return id(mvc.perform(post("/api/accounts").header("Authorization", TestAuth.bearer(user))).andReturn().getResponse());
 	}
 
 	private static long id(MockHttpServletResponse response) throws Exception {

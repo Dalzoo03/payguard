@@ -32,9 +32,29 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # 캐시는 Fail-Open이다. Redis가 멈춰도 요청이 오래 묶이지 않도록 짧게 둔다.
+      timeout: ${REDIS_TIMEOUT:500ms}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:500ms}
+
+payguard:
+  jwt:
+    # 기본값이 없다. local/test 외 프로필에서 JWT_SECRET(32바이트 이상)이 없으면 기동에 실패한다.
+    secret: ${JWT_SECRET}
+    ttl: ${JWT_TTL:30m}
 
 management:
   endpoints:
     web:
       exposure:
         include: health,info,metrics,prometheus
+
+---
+# 로컬 개발·테스트 전용 서명 키 기본값. 운영 프로필에는 적용되지 않는다.
+spring:
+  config:
+    activate:
+      on-profile: local | test
+
+payguard:
+  jwt:
+    secret: ${JWT_SECRET:local-dev-only-jwt-secret-change-me-0123456789}
