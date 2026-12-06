@@ -1,19 +1,20 @@
 # 장애 재현 실험과 결과
 
 README의 6가지 장애 시나리오를 자동화 테스트로 재현하고, 최종 거래 상태와 원장·잔액·대사 결과를 정리한다.
-여기 적은 결과는 모두 아래 실행 환경에서 `./gradlew clean test`로 실제 실행한 결과다. 처리량(TPS)·지연 시간·k6 수치는 측정하지 않았다.
+자동화 테스트 결과는 아래 실행 환경에서 `./gradlew clean test`로 실제 실행한 결과다. 실행 중인 앱에 대한 k6 부하·동시성·멱등성 실측은 [8. k6 부하·동시성·멱등성 실측](#8-k6-부하동시성멱등성-실측)에 따로 정리했다.
 
 ## 실행 환경과 전체 결과
 
 | 항목 | 값 |
 | --- | --- |
 | 실행 명령 | `docker compose up -d` 후 `./gradlew clean test` |
-| 실행 일시 | 2026-12-05 (로컬 macOS, Java 21, MySQL 8.4·Redis 7 Docker Compose) |
-| 결과 | `BUILD SUCCESSFUL`, 55건 실행, 실패 0 · 오류 0 · 스킵 0 |
-| 클래스별 건수 | `AccountLedgerTests` 26, `ConcurrencyIdempotencyTests` 9, `ExternalTransferRecoveryTests` 11, `SettlementReconciliationTests` 5, `OutboxClaimConcurrencyTests` 1, `DepositProfileTests` 2, `PayguardApplicationTests` 1 |
+| 실행 일시 | 2026-12-06 (로컬 macOS, Java 21, MySQL 8.4·Redis 7 Docker Compose) |
+| 결과 | `BUILD SUCCESSFUL`, 66건 실행, 실패 0 · 오류 0 · 스킵 0 |
+| 클래스별 건수 | `AccountLedgerTests` 26, `ConcurrencyIdempotencyTests` 9, `ExternalTransferRecoveryTests` 11, `SettlementReconciliationTests` 5, `AuthTests` 6, `TransactionHistoryCacheTests` 3, `TransactionHistoryCacheRedisDownTests` 1, `OutboxClaimConcurrencyTests` 1, `DepositProfileTests` 2, `JwtSecretProfileTests` 1, `PayguardApplicationTests` 1 |
 
 공통 조건
 - 테스트는 실제 MySQL에 붙는 `@SpringBootTest` 통합 테스트다. API 호출은 MockMvc, 외부 은행은 앱 내부 모의 은행(`MockBankClient`)이다.
+- 인증은 JWT다. 테스트는 `POST /api/users` 가입 → `POST /api/auth/login`으로 받은 액세스 토큰을 `Authorization: Bearer <token>` 헤더로 보낸다(`TestAuth`). 사용자 식별은 검증된 토큰에서 꺼낸 사용자 ID로만 하며, 과거 `X-User-Id` 헤더는 제거됐다. 계좌 소유권은 토큰 사용자 기준으로 확인한다.
 - Outbox 스케줄러는 테스트에서 꺼 두고 `OutboxWorker.processDue()`를 직접 호출해 장애 주입 시점을 고정한다. 최대 시도 횟수는 기본값 5회다.
 - "원장 잔액"은 계좌별 `ledger_entries`의 CREDIT − DEBIT 합계이며, 테스트는 계좌 `balance`와 이 값이 같은지 확인한다.
 
@@ -40,7 +41,7 @@ README의 6가지 장애 시나리오를 자동화 테스트로 재현하고, �
 | [`sequentialRetryReplaysStoredResponse`](../src/test/java/com/payguard/ConcurrencyIdempotencyTests.java#L79) | 같은 `Idempotency-Key`로 1,000원 내부 송금 2회 순차 | 두 응답 모두 201, 본문 동일. 송금 거래 1건, 출금 계좌 9,000원 = 원장 잔액 |
 | [`concurrentRetriesWithSameKeyMoveMoneyOnce`](../src/test/java/com/payguard/ConcurrencyIdempotencyTests.java#L108) | 같은 키로 1,000원 송금 10건 동시 | 10건 모두 201, 같은 거래 ID. 송금 거래 1건, 잔액 9,000원 = 원장, 멱등 키 행 1건 |
 | [`depositRetryReplaysStoredResponse`](../src/test/java/com/payguard/ConcurrencyIdempotencyTests.java#L94) | 같은 키로 500원 충전 2회 | 같은 응답 재생, 잔액 500원 = 원장 |
-| [`sameKeyWithDifferentRequestOrUserIsConflict`](../src/test/java/com/payguard/ConcurrencyIdempotencyTests.java#L124) | 같은 키로 금액·수취 계좌·사용자·API를 바꿔 요청 | 모두 409, 추가 자금 이동 없음 |
+| [`sameKeyWithDifferentRequestOrUserIsConflict`](../src/test/java/com/payguard/ConcurrencyIdempotencyTests.java#L124) | 같은 키로 금액·수취 계좌·API를 바꾸거나 다른 사용자의 토큰으로 요청 | 모두 409, 추가 자금 이동 없음 |
 | [`failedRequestDoesNotConsumeKey`](../src/test/java/com/payguard/ConcurrencyIdempotencyTests.java#L155) | 잔액 부족으로 실패한 키를 충전 후 재사용 | 실패는 키를 소모하지 않음. 재요청 201, 잔액 0 = 원장 |
 | [`missingOrBlankKeyIsBadRequest`](../src/test/java/com/payguard/ConcurrencyIdempotencyTests.java#L144) | 키 누락·공백 | 400, 잔액 변화 없음 |
 
@@ -144,6 +145,52 @@ README의 6가지 장애 시나리오를 자동화 테스트로 재현하고, �
 
 정산·대사는 Spring Batch가 아니라 관리자 API(`/api/admin/settlements/run`, `/api/admin/reconciliations/run`)로 실행한다.
 
+## 7. Redis 거래내역 캐시와 장애 시 DB 폴백
+
+거래내역 조회(`GET /api/accounts/{id}/transactions`)는 Redis에 캐시한다(`TransactionHistoryCache`). 키는 `payguard:tx-history:{accountId}:v{version}:{page}:{size}`, TTL 60초이며, 충전·송금·외부 송금 확정 시 DB 커밋 이후(afterCommit) 계좌별 버전 키를 올려 무효화한다. Redis 오류는 Fail-Open으로 처리해 DB 결과로 응답한다.
+
+```bash
+./gradlew test --tests 'com.payguard.TransactionHistoryCacheTests' --tests 'com.payguard.TransactionHistoryCacheRedisDownTests'
+```
+
+| 테스트 | 조건 | 검증 결과 |
+| --- | --- | --- |
+| [`secondReadIsServedFromCache`](../src/test/java/com/payguard/TransactionHistoryCacheTests.java#L42) | 같은 페이지 2회 조회 | 응답 동일, DB 조회(`findHistory`) 1회, Redis 키 생성 |
+| [`depositTransferAndExternalConfirmInvalidateAfterCommit`](../src/test/java/com/payguard/TransactionHistoryCacheTests.java#L58) | 충전·내부 송금·외부 송금 확정 | 커밋 후 무효화되어 새 거래가 바로 보임 |
+| [`ownershipIsCheckedBeforeCache`](../src/test/java/com/payguard/TransactionHistoryCacheTests.java#L90) | 다른 사용자 토큰으로 캐시된 계좌 조회 | 4xx 거부(캐시보다 소유권 검증이 먼저) |
+| [`historyFallsBackToDbAndMoneyMovementStillCommits`](../src/test/java/com/payguard/TransactionHistoryCacheRedisDownTests.java#L41) | Redis 연결 실패 주입(`RedisConnectionFailureException`) | 조회는 DB로 폴백, 충전·송금은 정상 커밋(잔액 7,000 / 3,000) |
+
+한계: Redis 장애 중 무효화가 누락되면 최대 TTL(60초)까지 이전 내역이 보일 수 있다. 실제 Redis 컨테이너를 멈춘 실험은 하지 않았고 장애는 목(mock) 예외로 주입했다.
+
+## 8. k6 부하·동시성·멱등성 실측
+
+`k6/` 스크립트는 실행 중인 앱에 실제 HTTP 요청을 보낸다. 각 스크립트의 `setup()`이 고유 이메일로 사용자를 가입·로그인시켜 JWT를 받고, 계좌를 열고, 테스트 충전 API(`local`/`test` 프로필 전용)로 잔액을 채운다. 모든 요청은 `Authorization: Bearer <token>` 헤더를 쓴다. 공통 헬퍼는 `k6/lib.js`다.
+
+실행 방법
+```bash
+docker compose up -d
+./gradlew bootJar -x test
+java -jar build/libs/payguard-0.0.1-SNAPSHOT.jar   # 기본 local 프로필, :8080
+k6 run k6/concurrent-withdraw.js
+k6 run k6/idempotency-duplicate.js
+k6 run k6/tx-history-cache.js                      # VUS, DURATION 환경 변수로 조절
+# 다른 주소: k6 run -e BASE_URL=http://host:8080 k6/...
+```
+
+`teardown()` 검증이 실패하면 k6가 0이 아닌 코드로 종료한다. 스크립트가 만든 사용자·계좌·거래는 로컬 DB에 남는다(자동 삭제하지 않음).
+
+실측 환경: 2026-12-06, 로컬 macOS(Apple Silicon), k6 v2.4.0, 앱 단일 인스턴스(`java -jar`, local 프로필), MySQL 8.4·Redis 7 Docker Compose. k6와 앱·DB가 같은 머신에서 돌았으므로 지연 수치는 이 환경의 참고값이다.
+
+| 스크립트 | 조건 | 결과 |
+| --- | --- | --- |
+| `concurrent-withdraw.js` | 출금 계좌 100,000원, 1,000원 송금 200건, `shared-iterations` VUs 50 | 201 **100건**, 409(잔액 부족) **100건**, 기타 0건. 출금 계좌 **0원**, 수취 계좌 **100,000원**, 초과 출금 0건. 송금 요청 포함 전체 `http_req_duration` p95 427ms |
+| `idempotency-duplicate.js` | 같은 `Idempotency-Key`로 1,000원 송금 20건 동시(VUs 20) | 20건 모두 201, 모두 같은 거래 ID. 출금 계좌 10,000 → **9,000원**, 수취 계좌 **1,000원** (정확히 1회분) |
+| `tx-history-cache.js` | 거래 30건 계좌의 `page=0&size=20` 조회, VUs 20 × 30초 | 93,226회 조회, 실패 0%, 약 3,070 req/s. 지연 avg 6.34ms, p95 **10.77ms**, p99 **15.94ms**, max 74.48ms |
+
+참고
+- `concurrent-withdraw.js`의 k6 `http_req_failed` 47.84%는 기대한 409 응답 100건이 집계된 값이다. 판정은 커스텀 카운터(`transfer_unexpected == 0`)와 `teardown()` 잔액 검증으로 한다.
+- `tx-history-cache.js`는 조회 중 쓰기가 없어 대부분 캐시 적중 경로를 측정한다. 캐시를 끈 DB 직접 조회와의 비교, Redis 장애 중 지연은 측정하지 않았다.
+
 ## 실제 트러블슈팅: Outbox claim 데드락 (`43bba03`)
 
 증상: 4단계에서 여러 작업자가 동시에 `claimDue(1)`로 서로 다른 Outbox 이벤트를 가져올 때 MySQL 데드락이 발생했다.
@@ -169,10 +216,10 @@ README의 6가지 장애 시나리오를 자동화 테스트로 재현하고, �
 | 항목 | 현재 상태 |
 | --- | --- |
 | 실제 프로세스 강제 종료 실험 | 미실행. 4번은 DB 상태 재현 기반이며 JVM kill·컨테이너 재시작으로 검증하지 않았다 |
-| k6 부하 테스트·TPS·지연 시간 | 미실행. 측정 수치 없음 |
+| k6 부하 테스트 | 8번에서 로컬 단일 인스턴스 기준으로 1회 실측. 반복 측정·별도 부하 머신·장시간 부하는 미실행 |
 | 실제 네트워크 장애 | 미실행. 장애는 앱 내부 모의 은행 시나리오로 주입했고 별도 은행 서버·네트워크 지연은 없다 |
 | 서킷 브레이커 | 미구현 |
-| 인증·JWT | 미구현. `X-User-Id` 헤더로 사용자를 식별하고 계좌 소유권만 확인한다 |
+| 인증·JWT | 액세스 토큰(`Bearer`)만 구현. 리프레시 토큰·로그아웃(토큰 폐기)은 없다 |
 | Spring Batch 정산·대사 | 미구현. 관리자 API로 실행한다 |
 | `MANUAL_REVIEW` 처리 | 상태 전환까지만 구현. 운영자 확인·환불·확정 API는 없다 |
 | 결제·PG 연동, FDS, 실제 금융기관 연동, Kubernetes·AWS 운영 | 후속 확장 |
