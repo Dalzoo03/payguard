@@ -81,6 +81,17 @@ PayGuard는 거래 상태를 추적하고 외부 처리 결과를 확인해 복�
 
 > 결제·PG 연동, FDS와 거래 보류 심사, 실제 금융기관 연동, Kubernetes·AWS 운영은 후속 확장 범위로 둡니다.
 
+## 검증 및 실측 요약
+
+- **인증·보안**: `BCrypt` 회원가입 + HS256 JWT(`POST /api/auth/login`), `@AuthenticatedUser` 기반 계좌 소유권 검증, `prod` 프로필 `JWT_SECRET` 미설정 시 기동 실패(fail-fast)
+- **조회 캐싱·장애 격리**: 거래내역 Redis 캐싱(계좌별 버전 키, `afterCommit` 무효화, TTL 60초) + Redis 장애 시 Fail-Open DB 폴백
+- **자동화 테스트**: `./gradlew clean test` **66건 통과** (실패·오류·스킵 0건, GitHub Actions CI로 `main` push/PR 자동 검증)
+- **k6 로컬 실측** ([상세 리포트](docs/fault-experiments.md)):
+  - 동시 출금 200건(VUs 50): `201` 100건 · `409` 100건 · 초과 출금 **0건**
+  - 동일 `Idempotency-Key` 20건 동시 요청: 20건 모두 동일 거래 ID, **정확히 1회만 차감**
+  - 거래내역 조회(Redis 캐싱, VUs 20 × 30초): **93,226회**, 실패 0%, **p95 10.77ms / p99 15.94ms**
+- **트러블슈팅**: MySQL `REPEATABLE READ` + `FOR UPDATE SKIP LOCKED` 갭 락 데드락을 `SHOW ENGINE INNODB STATUS`로 규명하고 `claimDue`에 `READ COMMITTED`를 적용해 해결 ([상세 기록](docs/fault-experiments.md))
+
 ## 로컬 실행 방법
 
 1. MySQL · Redis 실행
