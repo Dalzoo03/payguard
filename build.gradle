@@ -35,3 +35,8 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+tasks.named('test') {
+	// 테스트는 Outbox 작업자를 직접 호출한다. 여러 테스트 컨텍스트의 스케줄러가 서로의 이벤트를 처리하지 않도록 끈다.
+	systemProperty 'payguard.outbox.scheduler.enabled', 'false'
+}

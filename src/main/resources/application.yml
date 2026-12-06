@@ -2,6 +2,9 @@ spring:
   application:
     name: payguard
 
+  profiles:
+    default: local # 운영에서는 SPRING_PROFILES_ACTIVE=prod 를 지정해야 테스트 충전 API가 꺼진다.
+
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:payguard}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Seoul
     username: ${DB_USER:payguard}
@@ -16,6 +19,10 @@ spring:
       hibernate:
         format_sql: true
         default_batch_fetch_size: 100
+
+  jackson:
+    deserialization:
+      accept-float-as-int: false # 소수 금액이 정수로 잘리는 것을 막는다.
 
   sql:
     init:
