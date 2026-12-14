@@ -90,7 +90,7 @@ README의 6가지 장애 시나리오를 자동화 테스트로 재현하고, �
 ```
 
 > [!IMPORTANT]
-> 이 실험은 **실제 프로세스를 강제 종료하지 않는다.** 중단 직후 DB에 남는 상태를 테스트가 직접 만들고, 새 작업자 실행으로 복구되는지 확인하는 **DB 상태 재현 기반** 실험이다. JVM kill·컨테이너 재시작으로 확인한 결과는 아직 없다.
+> 이 테스트는 **DB 상태 재현 기반**이다. 중단 직후 DB에 남는 상태를 테스트가 직접 만들고, 새 작업자 실행으로 복구되는지 확인한다. 실제 JVM을 `kill -9`로 강제 종료하고 독립 HTTP 모의 은행으로 확인한 결과는 [9. 실제 `kill -9` 강제 종료 복구 실험](#9-실제-kill--9-강제-종료--독립-http-모의-은행-복구-실험)에 있다.
 
 조건: 10,000원 계좌에서 외부 송금 2건을 만들고, 모의 은행에는 두 건 모두 성공 기록을 남긴다.
 - 2,000원 건: 은행 성공 후 내부 반영 전에 중단 → 거래 `PENDING_EXTERNAL`, Outbox `PENDING`.
@@ -219,6 +219,43 @@ k6 run k6/tx-history-cache.js
 - 계좌 1개·같은 페이지 반복 조회라 ON은 거의 100% 캐시 적중이고, OFF의 DB 조회도 MySQL 버퍼 풀에 올라간 소량 데이터다. 실제 데이터량·적중률·네트워크 지연이 있는 환경의 차이는 다를 수 있다.
 - 지연 수치는 `http_req_duration` 전체 기준이며 setup 요청 33건이 포함되지만 영향은 미미하다(태그별 p95 27.36ms / 12.3ms와 일치).
 
+## 9. 실제 `kill -9` 강제 종료 + 독립 HTTP 모의 은행 복구 실험
+
+4번을 실제 프로세스로 재현한다. 은행 기록이 PayGuard 프로세스 밖에 남아야 하므로 별도 프로세스의 모의 은행(`mock-bank/server.py`, Python 표준 라이브러리만 사용)을 띄우고, PayGuard는 `payguard.bank.mode=http`(`PAYGUARD_BANK_MODE=http`)로 `HttpBankClient`를 쓴다. 기본값 `in-memory`에서는 기존 `MockBankClient`가 그대로 쓰여 자동화 테스트는 영향이 없다.
+
+재현 명령
+```bash
+docker compose up -d
+./scripts/crash-recovery-experiment.sh   # 성공 시 exit 0, 검증 실패 시 non-zero
+```
+
+스크립트 흐름
+1. `./gradlew clean bootJar` → 실험 전용 DB `payguard_crash`(없으면 생성, 기존 데이터 삭제 없음)와 Redis DB 1 사용. 공유 로컬 DB의 테스트 잔여 Outbox 이벤트가 실험 은행으로 흘러가지 않게 분리했다.
+2. 모의 은행 기동(`responseDelayMs=4000`: 송금을 `SUCCESS`로 기록한 뒤 4초 후 응답).
+3. PayGuard JAR 기동: Outbox 스케줄러 활성, `lease-seconds=5`, `poll-interval-ms=500`, 은행 read timeout 10초.
+4. 가입 → 로그인(JWT) → 계좌 개설 → 10,000원 충전 → 3,000원 외부 송금(`202`).
+5. 은행 `GET /transfers/{ref}`가 `SUCCESS`(`executionCount=1`)가 되는 즉시, 응답을 기다리던 PayGuard JVM을 `kill -9`.
+6. 재기동 전 DB 상태 확인 → 은행 지연 0으로 변경 → 같은 JAR 재기동.
+7. 거래 `COMPLETED`, 잔액 7,000, 예약 0, 은행 `executionCount=1`을 확인. `trap`으로 두 프로세스를 항상 정리한다.
+
+실측: 2026-12-15, 로컬 macOS(Apple Silicon), Java 21, MySQL 8.4·Redis 7 Docker Compose. 2회 실행, 모두 exit 0.
+
+| 항목 | 1회차 | 2회차 |
+| --- | --- | --- |
+| 강제 종료한 PID (`kill -9`) | 50652 | 51025 |
+| 종료 직후 DB | 거래 `PENDING_EXTERNAL`, Outbox `PROCESSING`, 잔액 10,000 / 예약 3,000 | 동일 |
+| 재기동 PID / 기동 시간 | 50800 / 2,829ms | 51149 / 2,833ms |
+| 재기동 시작 → `COMPLETED` 관측 | 5,701ms | 5,180ms |
+| 최종 거래 / Outbox | `COMPLETED` / `COMPLETED` | 동일 |
+| 최종 잔액 / 예약 / 원장 행 | 7,000 / 0 / 2 | 동일 |
+| 은행 `executionCount` | **1** (중복 송금 0건) | **1** |
+
+해석과 한계
+- 복구 소요 시간은 JVM 기동과 lease(5초) 만료 대기를 포함한다. 기본 lease 60초에서는 그만큼 늦어진다.
+- 강제 종료 시점의 Outbox `retry_count`는 0이었다(claim은 재시도 횟수를 올리지 않음). 그래서 재기동 후 작업자는 결과 조회가 아니라 **같은 참조 ID로 송금을 다시 요청**했고, 은행의 참조 ID 멱등 처리로 기존 `SUCCESS`를 돌려받아 실행 횟수가 1로 유지됐다. 중복 송금 방지는 은행 측 멱등성에 의존한다.
+- 모의 은행은 메모리 기록이며 `NOT_FOUND`·`PENDING`·`FAILED` 시나리오 주입은 HTTP 모드에서 지원하지 않는다(그 시나리오는 1~5번 자동화 테스트가 담당). 컨테이너 재시작·네트워크 단절·DB 장애 중 종료는 실험하지 않았다.
+- `HttpBankClient`는 이 실험 스크립트로만 검증했고 별도 자동화 단위 테스트는 없다.
+
 ## 실제 트러블슈팅: Outbox claim 데드락 (`43bba03`)
 
 증상: 4단계에서 여러 작업자가 동시에 `claimDue(1)`로 서로 다른 Outbox 이벤트를 가져올 때 MySQL 데드락이 발생했다.
@@ -243,9 +280,9 @@ k6 run k6/tx-history-cache.js
 
 | 항목 | 현재 상태 |
 | --- | --- |
-| 실제 프로세스 강제 종료 실험 | 미실행. 4번은 DB 상태 재현 기반이며 JVM kill·컨테이너 재시작으로 검증하지 않았다 |
+| 실제 프로세스 강제 종료 실험 | 9번에서 JVM `kill -9` + 재기동 복구를 로컬에서 2회 실측. 컨테이너 재시작·DB 장애 중 종료는 미실행 |
 | k6 부하 테스트 | 8번에서 로컬 단일 인스턴스 기준으로 1회 실측. 반복 측정·별도 부하 머신·장시간 부하는 미실행 |
-| 실제 네트워크 장애 | 미실행. 장애는 앱 내부 모의 은행 시나리오로 주입했고 별도 은행 서버·네트워크 지연은 없다 |
+| 실제 네트워크 장애 | 9번에서 별도 프로세스 HTTP 모의 은행(응답 지연)을 사용. 네트워크 단절·패킷 손실은 미실행 |
 | 서킷 브레이커 | 미구현 |
 | 인증·JWT | 액세스 토큰(`Bearer`)만 구현. 리프레시 토큰·로그아웃(토큰 폐기)은 없다 |
 | Spring Batch 정산·대사 | 미구현. 관리자 API로 실행한다 |
