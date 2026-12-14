@@ -83,12 +83,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "externalReferenceId and positive integer amount required"})
             with lock:
                 existing = transfers.get(ref)
-                if existing:
-                    return self._send(200, dict(existing))
-                t = {"externalReferenceId": ref, "status": "SUCCESS", "executionCount": 1,
-                     "toBankCode": body.get("toBankCode"), "amount": amount}
-                transfers[ref] = t
-                result, delay = dict(t), config["responseDelayMs"]
+                result = dict(existing) if existing else None
+                if result is None:
+                    t = {"externalReferenceId": ref, "status": "SUCCESS", "executionCount": 1,
+                         "toBankCode": body.get("toBankCode"), "amount": amount}
+                    transfers[ref] = t
+                    delay = config["responseDelayMs"]
+            if existing:
+                # 중복 요청: 응답 전송은 Lock 밖에서 한다(느린 클라이언트가 다른 요청을 막지 않도록).
+                return self._send(200, result)
+            result = dict(t)
             print(f"[mock-bank] executed {ref} amount={amount}; responding in {delay}ms", flush=True)
             time.sleep(delay / 1000)
             return self._send(200, result)

@@ -7,7 +7,6 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -204,8 +203,18 @@ class SettlementReconciliationTests {
 		return jdbc.queryForObject(sql, Long.class, date.toString());
 	}
 
-	private static LocalDate uniqueDate() {
-		return LocalDate.of(1990, 1, 1).plusDays(ThreadLocalRandom.current().nextInt(3_650));
+	/**
+	 * 공유 DB에서 아직 쓰이지 않은 과거 날짜를 결정적으로 고른다. 1990~2000년 구간에서 정산·대사·거래가 쓴 가장 늦은 날짜
+	 * 다음(시간대 차이 여유로 +2일)을 쓴다. 이전 실행이 무작위로 남긴 날짜와도 겹치지 않는다.
+	 */
+	private LocalDate uniqueDate() {
+		String max = jdbc.queryForObject("""
+				SELECT GREATEST(
+				  COALESCE((SELECT MAX(settlement_date) FROM settlements WHERE settlement_date BETWEEN '1990-01-01' AND '2000-12-31'), '1990-01-01'),
+				  COALESCE((SELECT MAX(report_date) FROM reconciliation_reports WHERE report_date BETWEEN '1990-01-01' AND '2000-12-31'), '1990-01-01'),
+				  COALESCE((SELECT MAX(DATE(created_at)) FROM transactions WHERE created_at BETWEEN '1990-01-01' AND '2000-12-31'), '1990-01-01'))
+				""", String.class);
+		return LocalDate.parse(max.substring(0, 10)).plusDays(2);
 	}
 
 	private long user() throws Exception {
