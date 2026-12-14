@@ -4,13 +4,16 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
  * 메모리 기반 모의 은행. 실제 은행 연동 전까지 사용하며, 테스트는 참조 ID별로 장애 시나리오를 주입한다.
  * 기본 동작은 즉시 성공이다. 앱을 재시작하면 기록이 사라진다.
+ * {@code payguard.bank.mode=http}이면 대신 {@link HttpBankClient}가 독립 모의 은행 서버를 호출한다.
  */
 @Component
+@ConditionalOnProperty(name = "payguard.bank.mode", havingValue = "in-memory", matchIfMissing = true)
 public class MockBankClient implements BankClient {
 
 	public enum SendScenario {

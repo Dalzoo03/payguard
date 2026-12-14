@@ -128,11 +128,13 @@ stateDiagram-v2
 
 - **인증·보안**: `BCrypt` 회원가입 + HS256 JWT(`POST /api/auth/login`), `@AuthenticatedUser` 기반 계좌 소유권 검증, `prod` 프로필 `JWT_SECRET` 미설정 시 기동 실패(fail-fast)
 - **조회 캐싱·장애 격리**: 거래내역 Redis 캐싱(계좌별 버전 키, `afterCommit` 무효화, TTL 60초) + Redis 장애 시 Fail-Open DB 폴백
-- **자동화 테스트**: `./gradlew clean test` **66건 통과** (실패·오류·스킵 0건, GitHub Actions CI로 `main` push/PR 자동 검증)
+- **자동화 테스트**: `./gradlew clean test` **67건 통과** (실패·오류·스킵 0건, GitHub Actions CI로 `main` push/PR 자동 검증)
 - **k6 로컬 실측** ([상세 리포트](docs/fault-experiments.md)):
   - 동시 출금 200건(VUs 50): `201` 100건 · `409` 100건 · 초과 출금 **0건**
   - 동일 `Idempotency-Key` 20건 동시 요청: 20건 모두 동일 거래 ID, **정확히 1회만 차감**
   - 거래내역 조회(Redis 캐싱, VUs 20 × 30초): **93,226회**, 실패 0%, **p95 10.77ms / p99 15.94ms**
+  - 거래내역 조회 캐시 OFF vs ON(동일 조건 VUs 20 × 30초): RPS **1,202 → 2,812 (+134%)**, p95 **27.37 → 12.31ms (−55%)**, p99 **37.53 → 21.02ms (−44%)**, 실패 0% (단일 머신 실측)
+- **실제 `kill -9` 강제 종료 복구** (`./scripts/crash-recovery-experiment.sh`, [상세](docs/fault-experiments.md#9-실제-kill--9-강제-종료--독립-http-모의-은행-복구-실험)): 독립 HTTP 모의 은행이 송금을 실행한 직후, 응답 대기 중인 PayGuard JVM을 `kill -9` → 재기동 후 Outbox가 lease 만료 뒤 자동 복구. 2회 모두 거래 `COMPLETED`, 잔액 **7,000원**, 예약 0, 은행 실행 **1회**(중복 송금 0건), 재기동→복구 약 5.2~5.7초(lease 5초 포함, 로컬 실측)
 - **트러블슈팅**: MySQL `REPEATABLE READ` + `FOR UPDATE SKIP LOCKED` 갭 락 데드락을 `SHOW ENGINE INNODB STATUS`로 규명하고 `claimDue`에 `READ COMMITTED`를 적용해 해결 ([상세 기록](docs/fault-experiments.md))
 
 ## 로컬 실행 방법
