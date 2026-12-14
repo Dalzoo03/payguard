@@ -8,9 +8,9 @@ README의 6가지 장애 시나리오를 자동화 테스트로 재현하고, �
 | 항목 | 값 |
 | --- | --- |
 | 실행 명령 | `docker compose up -d` 후 `./gradlew clean test` |
-| 실행 일시 | 2026-12-06 (로컬 macOS, Java 21, MySQL 8.4·Redis 7 Docker Compose) |
-| 결과 | `BUILD SUCCESSFUL`, 66건 실행, 실패 0 · 오류 0 · 스킵 0 |
-| 클래스별 건수 | `AccountLedgerTests` 26, `ConcurrencyIdempotencyTests` 9, `ExternalTransferRecoveryTests` 11, `SettlementReconciliationTests` 5, `AuthTests` 6, `TransactionHistoryCacheTests` 3, `TransactionHistoryCacheRedisDownTests` 1, `OutboxClaimConcurrencyTests` 1, `DepositProfileTests` 2, `JwtSecretProfileTests` 1, `PayguardApplicationTests` 1 |
+| 실행 일시 | 2026-12-15 (로컬 macOS, Java 21, MySQL 8.4·Redis 7 Docker Compose) |
+| 결과 | `BUILD SUCCESSFUL`, 67건 실행, 실패 0 · 오류 0 · 스킵 0 |
+| 클래스별 건수 | `AccountLedgerTests` 26, `ConcurrencyIdempotencyTests` 9, `ExternalTransferRecoveryTests` 11, `SettlementReconciliationTests` 5, `AuthTests` 6, `TransactionHistoryCacheTests` 3, `TransactionHistoryCacheRedisDownTests` 1, `TransactionHistoryCacheDisabledTests` 1, `OutboxClaimConcurrencyTests` 1, `DepositProfileTests` 2, `JwtSecretProfileTests` 1, `PayguardApplicationTests` 1 |
 
 공통 조건
 - 테스트는 실제 MySQL에 붙는 `@SpringBootTest` 통합 테스트다. API 호출은 MockMvc, 외부 은행은 앱 내부 모의 은행(`MockBankClient`)이다.
@@ -189,7 +189,35 @@ k6 run k6/tx-history-cache.js                      # VUS, DURATION 환경 변수
 
 참고
 - `concurrent-withdraw.js`의 k6 `http_req_failed` 47.84%는 기대한 409 응답 100건이 집계된 값이다. 판정은 커스텀 카운터(`transfer_unexpected == 0`)와 `teardown()` 잔액 검증으로 한다.
-- `tx-history-cache.js`는 조회 중 쓰기가 없어 대부분 캐시 적중 경로를 측정한다. 캐시를 끈 DB 직접 조회와의 비교, Redis 장애 중 지연은 측정하지 않았다.
+- `tx-history-cache.js`는 조회 중 쓰기가 없어 대부분 캐시 적중 경로를 측정한다. Redis 장애 중 지연은 측정하지 않았다.
+
+### Redis 캐시 OFF vs ON 비교
+
+`payguard.cache.tx-history.enabled`(`PAYGUARD_TX_CACHE_ENABLED`, 기본 `true`)로 캐시를 끄면 거래내역 조회가 Redis를 거치지 않고 매번 DB로 간다. 같은 jar·같은 스크립트·같은 조건(VUs 20 × 30초, 거래 30건 계좌 `page=0&size=20`)으로 OFF → ON 순서로 한 번씩 실행했다. 각 실행마다 앱을 새로 띄우고 종료했다.
+
+```bash
+./gradlew clean bootJar -x test
+PAYGUARD_TX_CACHE_ENABLED=false java -jar build/libs/payguard-0.0.1-SNAPSHOT.jar   # 기동 후
+k6 run k6/tx-history-cache.js                                                      # 측정 후 앱 종료
+PAYGUARD_TX_CACHE_ENABLED=true  java -jar build/libs/payguard-0.0.1-SNAPSHOT.jar
+k6 run k6/tx-history-cache.js
+```
+
+실측: 2026-12-15, 로컬 macOS(Apple Silicon), k6 v2.4.0, MySQL 8.4·Redis 7 Docker Compose.
+
+| 지표 | 캐시 OFF (DB 직접) | 캐시 ON (Redis) | 개선율 |
+| --- | --- | --- | --- |
+| 총 요청 수 (setup 포함) | 36,780 | 86,268 | +134.6% |
+| RPS | 1,202 req/s | 2,812 req/s | **+133.9%** |
+| avg | 16.18ms | 6.86ms | −57.6% |
+| p95 | 27.37ms | 12.31ms | **−55.0%** |
+| p99 | 37.53ms | 21.02ms | **−44.0%** |
+| 실패율 | 0.00% | 0.00% | – |
+
+한계
+- k6·앱·MySQL·Redis가 모두 한 머신에서 돌아 CPU를 나눠 쓴다. 절대값은 이 환경의 참고값이며, 각 조건 1회 실행이라 실행 간 편차는 측정하지 않았다(12-06 ON 측정은 p95 10.77ms였다).
+- 계좌 1개·같은 페이지 반복 조회라 ON은 거의 100% 캐시 적중이고, OFF의 DB 조회도 MySQL 버퍼 풀에 올라간 소량 데이터다. 실제 데이터량·적중률·네트워크 지연이 있는 환경의 차이는 다를 수 있다.
+- 지연 수치는 `http_req_duration` 전체 기준이며 setup 요청 33건이 포함되지만 영향은 미미하다(태그별 p95 27.36ms / 12.3ms와 일치).
 
 ## 실제 트러블슈팅: Outbox claim 데드락 (`43bba03`)
 

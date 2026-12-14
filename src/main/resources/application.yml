@@ -41,6 +41,10 @@ payguard:
     # 기본값이 없다. local/test 외 프로필에서 JWT_SECRET(32바이트 이상)이 없으면 기동에 실패한다.
     secret: ${JWT_SECRET}
     ttl: ${JWT_TTL:30m}
+  cache:
+    tx-history:
+      # false면 거래내역 조회가 Redis를 거치지 않고 DB로 바로 간다(캐시 ON/OFF 비교 실측용).
+      enabled: ${PAYGUARD_TX_CACHE_ENABLED:true}
 
 management:
   endpoints:

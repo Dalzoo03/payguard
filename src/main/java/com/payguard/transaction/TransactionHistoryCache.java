@@ -7,6 +7,7 @@ import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -24,6 +25,7 @@ import tools.jackson.databind.ObjectMapper;
  * <li>Fail-Open: Redis 조회·저장·무효화 중 예외가 나면 로그만 남기고 DB 결과로 응답한다.
  * Redis 장애 중 무효화가 누락되면 최대 TTL(60초)까지 이전 내역이 보일 수 있다.</li>
  * </ul>
+ * {@code payguard.cache.tx-history.enabled=false}이면 Redis를 전혀 호출하지 않고 DB로 바로 조회한다(비교 실측용).
  * 소유권 검증은 호출자가 이 캐시를 쓰기 전에 수행해야 한다.
  */
 @Component
@@ -35,13 +37,19 @@ public class TransactionHistoryCache {
 
 	private final StringRedisTemplate redis;
 	private final ObjectMapper json;
+	private final boolean enabled;
 
-	TransactionHistoryCache(StringRedisTemplate redis, ObjectMapper json) {
+	TransactionHistoryCache(StringRedisTemplate redis, ObjectMapper json,
+			@Value("${payguard.cache.tx-history.enabled:true}") boolean enabled) {
 		this.redis = redis;
 		this.json = json;
+		this.enabled = enabled;
 	}
 
 	List<TransactionResponse> get(long accountId, int page, int size, Supplier<List<TransactionResponse>> db) {
+		if (!enabled) {
+			return db.get();
+		}
 		String key;
 		try {
 			String version = redis.opsForValue().get(versionKey(accountId));
@@ -67,6 +75,9 @@ public class TransactionHistoryCache {
 
 	/** 현재 트랜잭션이 커밋된 뒤 계좌들의 거래내역 캐시를 무효화한다. 트랜잭션 밖이면 즉시 실행한다. */
 	public void evictAfterCommit(long... accountIds) {
+		if (!enabled) {
+			return;
+		}
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
 			evict(accountIds);
 			return;
