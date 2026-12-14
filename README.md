@@ -15,46 +15,7 @@ PayGuard는 거래 상태를 추적하고 외부 처리 결과를 확인해 복�
 
 ## 핵심 아키텍처 및 복구 흐름
 
-### 외부 송금 응답 유실 복구 시퀀스
-
-```mermaid
-sequenceDiagram
-    actor Client
-    participant API as PayGuard API
-    participant DB as MySQL (Account/Tx/Outbox/Ledger)
-    participant Worker as OutboxWorker (SKIP LOCKED)
-    participant Bank as Mock Bank (Idempotent)
-
-    Client->>API: POST /api/transfers/external (JWT, Idempotency-Key)
-    API->>DB: 단일 TX: 계좌 락 + reserved_amount 증가 + PENDING_EXTERNAL + Outbox(PENDING)
-    API-->>Client: 202 Accepted (자금 예약 완료)
-
-    Worker->>DB: READ COMMITTED + FOR UPDATE SKIP LOCKED (claim)
-    Worker->>Bank: sendTransfer(externalReferenceId)
-    Bank--xWorker: 응답 타임아웃 (은행은 이미 성공)
-    Worker->>DB: PENDING_EXTERNAL 유지 + retry_count 증가 + next_retry_at 갱신
-
-    Worker->>Bank: getTransferStatus(externalReferenceId)
-    alt SUCCESS
-        Bank-->>Worker: SUCCESS
-        Worker->>DB: 단일 TX: balance/reserved 차감 + COMPLETED + 복식부기 원장 2건
-    else FAILED
-        Bank-->>Worker: FAILED
-        Worker->>DB: 단일 TX: reserved 해제(balance 유지) + FAILED
-    else PENDING / NOT_FOUND / 통신 오류 (재조회 초과)
-        Worker->>DB: MANUAL_REVIEW 전환 (자동 환불 금지, 예약 자금 유지)
-    end
-```
-
-### 외부 송금 상태 전이
-
-```mermaid
-stateDiagram-v2
-    [*] --> PENDING_EXTERNAL: 자금 예약 (reserved_amount += amount)
-    PENDING_EXTERNAL --> COMPLETED: 외부 SUCCESS 확정 (balance/reserved 차감 + 원장 2건)
-    PENDING_EXTERNAL --> FAILED: 외부 FAILED 확정 (reserved 해제, balance 불변)
-    PENDING_EXTERNAL --> MANUAL_REVIEW: 재조회 횟수 초과 (자동 환불 금지, 예약 유지)
-```
+![외부 송금 응답 유실 및 강제 종료 복구 흐름](docs/images/external-transfer-recovery.svg)
 
 ## 주요 기능 (목표 범위)
 
