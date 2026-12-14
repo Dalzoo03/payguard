@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 500" width="100%" role="img" aria-label="PayGuard 외부 송금 응답 유실 복구 흐름">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .card { fill: #161b22; stroke: #30363d; stroke-width: 1.2; rx: 10; }
+      .title { fill: #f0f6fc; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI", sans-serif; font-size: 16px; font-weight: 700; }
+      .subtitle { fill: #8b949e; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI", sans-serif; font-size: 12px; }
+      .node-title { fill: #f0f6fc; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI", sans-serif; font-size: 13px; font-weight: 700; }
+      .node-sub { fill: #8b949e; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI", sans-serif; font-size: 11px; }
+      .step-num { fill: #58a6ff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; }
+      .step-text { fill: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI", sans-serif; font-size: 12px; }
+      .step-sub { fill: #8b949e; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+      .badge-ok { fill: #12261e; stroke: #2ea043; stroke-width: 1.2; }
+      .badge-fail { fill: #2b1a12; stroke: #d29922; stroke-width: 1.2; }
+      .badge-warn { fill: #27172b; stroke: #a371f7; stroke-width: 1.2; }
+      .badge-err { fill: #2d1418; stroke: #f85149; stroke-width: 1.2; }
+      .ok-text { fill: #3fb950; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-weight: 700; }
+      .fail-text { fill: #e3b341; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-weight: 700; }
+      .warn-text { fill: #bc8cff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-weight: 700; }
+      .err-text { fill: #ff7b72; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI", sans-serif; font-size: 12px; font-weight: 700; }
+      .arrow { stroke: #58a6ff; stroke-width: 1.6; fill: none; marker-end: url(#arrow-blue); }
+      .arrow-red { stroke: #f85149; stroke-width: 1.6; stroke-dasharray: 5 4; fill: none; marker-end: url(#arrow-red); }
+      .arrow-muted { stroke: #6e7681; stroke-width: 1.4; fill: none; marker-end: url(#arrow-gray); }
+    </style>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f85149"/>
+    </marker>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6e7681"/>
+    </marker>
+  </defs>
+
+  <rect width="920" height="500" rx="14" class="bg"/>
+
+  <!-- Header -->
+  <text x="32" y="38" class="title">외부 송금 응답 유실 · 강제 종료 복구 흐름</text>
+  <text x="32" y="58" class="subtitle">단일 DB 트랜잭션 자금 예약 → Outbox 비동기 전달 → 타임아웃/재기동 시 결과 조회·멱등 확정</text>
+
+  <!-- Step 1: Request & Reserve -->
+  <rect x="32" y="80" width="250" height="110" rx="10" class="card"/>
+  <text x="48" y="104" class="step-num">STEP 1 · 요청 및 자금 예약</text>
+  <text x="48" y="126" class="node-title">POST /api/transfers/external</text>
+  <text x="48" y="146" class="step-sub">JWT + Idempotency-Key</text>
+  <text x="48" y="166" class="node-sub">단일 TX: 계좌 락 · reserved += amount</text>
+  <text x="48" y="181" class="node-sub">PENDING_EXTERNAL + Outbox(PENDING)</text>
+
+  <path d="M 282 135 L 332 135" class="arrow"/>
+
+  <!-- Step 2: Outbox Worker -->
+  <rect x="335" y="80" width="250" height="110" rx="10" class="card"/>
+  <text x="351" y="104" class="step-num">STEP 2 · Outbox 작업자</text>
+  <text x="351" y="126" class="node-title">OutboxWorker (Lease)</text>
+  <text x="351" y="146" class="step-sub">READ COMMITTED + SKIP LOCKED</text>
+  <text x="351" y="166" class="node-sub">고유 externalReferenceId로 송금 요청</text>
+  <text x="351" y="181" class="node-sub">강제 종료 시 lease 만료 후 재회수</text>
+
+  <path d="M 585 118 L 635 118" class="arrow"/>
+
+  <!-- Step 3: Mock Bank -->
+  <rect x="638" y="80" width="250" height="110" rx="10" class="card"/>
+  <text x="654" y="104" class="step-num">STEP 3 · 외부 모의 은행</text>
+  <text x="654" y="126" class="node-title">Mock Bank (HTTP, 멱등)</text>
+  <text x="654" y="146" class="step-sub">POST /transfers · GET /transfers/{ref}</text>
+  <text x="654" y="166" class="node-sub">externalReferenceId 기준 1회만 실행</text>
+  <text x="654" y="181" class="node-sub">재요청 시 중복 송금 없이 기존 결과 반환</text>
+
+  <!-- Fault Banner -->
+  <rect x="335" y="216" width="553" height="58" rx="10" class="badge-err"/>
+  <text x="355" y="240" class="err-text">장애 발생: 은행 송금 성공 직후 응답 타임아웃 또는 PayGuard JVM 강제 종료 (kill -9)</text>
+  <text x="355" y="260" class="node-sub">즉시 환불하지 않고 PENDING_EXTERNAL(예약 자금) 유지 → 재기동/재시도 시 결과 조회 또는 멱등 재요청</text>
+
+  <path d="M 763 190 L 763 213" class="arrow-red"/>
+  <path d="M 460 274 L 460 310" class="arrow"/>
+  <path d="M 460 296 L 162 296 L 162 310" class="arrow-muted"/>
+  <path d="M 460 296 L 758 296 L 758 310" class="arrow-muted"/>
+
+  <!-- Outcome 1: COMPLETED -->
+  <rect x="32" y="314" width="268" height="154" rx="10" class="badge-ok"/>
+  <text x="48" y="340" class="ok-text">COMPLETED (성공 확정)</text>
+  <text x="48" y="366" class="step-text">외부 결과 SUCCESS 확인</text>
+  <text x="48" y="390" class="step-sub">• balance -= amount</text>
+  <text x="48" y="410" class="step-sub">• reserved_amount -= amount</text>
+  <text x="48" y="430" class="step-sub">• 복식부기 원장 2건 기록</text>
+  <text x="48" y="450" class="node-sub">(USER_ACCOUNT DEBIT / CLEARING CREDIT)</text>
+
+  <!-- Outcome 2: FAILED -->
+  <rect x="326" y="314" width="268" height="154" rx="10" class="badge-fail"/>
+  <text x="342" y="340" class="fail-text">FAILED (실패 확정 · 예약 해제)</text>
+  <text x="342" y="366" class="step-text">외부 결과 FAILED 확정</text>
+  <text x="342" y="390" class="step-sub">• balance 불변 (출금 없음)</text>
+  <text x="342" y="410" class="step-sub">• reserved_amount -= amount</text>
+  <text x="342" y="430" class="step-sub">• Outbox COMPLETED 처리</text>
+  <text x="342" y="450" class="node-sub">출금 가능 금액 즉시 원복</text>
+
+  <!-- Outcome 3: MANUAL_REVIEW -->
+  <rect x="620" y="314" width="268" height="154" rx="10" class="badge-warn"/>
+  <text x="636" y="340" class="warn-text">MANUAL_REVIEW (수동 확인)</text>
+  <text x="636" y="366" class="step-text">PENDING / NOT_FOUND 재조회 초과</text>
+  <text x="636" y="390" class="step-sub">• 자동 환불 금지</text>
+  <text x="636" y="410" class="step-sub">• reserved_amount 유지</text>
+  <text x="636" y="430" class="step-sub">• 대사 리포트에서 불일치 추적</text>
+  <text x="636" y="450" class="node-sub">중복 송금 · 금액 불일치 방지</text>
+</svg>
