@@ -19,6 +19,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * 회귀: 여러 작업자가 서로 다른 이벤트를 동시에 claim하면 REPEATABLE READ에서 idx_outbox_due 끝(supremum)에
  * 서로 갭 락을 잡은 채, claim UPDATE가 옮겨 가는 인덱스 끝 위치에 insert intention 락을 기다려 데드락이 났다.
  */
+@org.springframework.test.context.ContextConfiguration(initializers = com.payguard.support.ContainerDatabase.class)
 @SpringBootTest
 class OutboxClaimConcurrencyTests {
 
@@ -36,10 +37,6 @@ class OutboxClaimConcurrencyTests {
 			List<Long> roundEvents = jdbc.queryForList("SELECT id FROM outbox_events WHERE transaction_id IN ("
 					+ String.join(",", txs.stream().map(String::valueOf).toList()) + ")", Long.class);
 			assertThat(roundEvents).hasSize(n);
-			// claim은 next_retry_at, id 순이라 다른 테스트가 남긴 처리 대상 이벤트(예: 2000-01-01로 당겨 둔 이벤트)가 먼저 잡힐 수 있다.
-			// 이번 라운드 이벤트를 그보다 앞선 과거 시각으로 당겨, 순차 drain까지 이 n건이 먼저 claim되게 한다.
-			jdbc.update("UPDATE outbox_events SET next_retry_at = '1999-01-01 00:00:00' WHERE id IN ("
-					+ String.join(",", roundEvents.stream().map(String::valueOf).toList()) + ")");
 			ExecutorService pool = Executors.newFixedThreadPool(n);
 			CountDownLatch start = new CountDownLatch(1);
 			try {
