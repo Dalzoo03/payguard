@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import com.jayway.jsonpath.JsonPath;
 
 /** Redis의 모든 호출이 연결 오류를 던져도 조회는 DB로 폴백하고 충전·송금은 정상 커밋된다. */
+@org.springframework.test.context.ContextConfiguration(initializers = com.payguard.support.ContainerDatabase.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 class TransactionHistoryCacheRedisDownTests {

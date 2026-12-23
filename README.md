@@ -114,3 +114,9 @@ docker compose up -d
 ```bash
 curl http://localhost:8080/actuator/health
 ```
+
+## 스키마 변경 및 격리 테스트
+
+스키마는 Flyway로 관리하며 테스트는 MySQL·Redis Testcontainers에서 실행합니다.
+`./gradlew clean test` 실행에는 Docker가 필요합니다. 기존 DB는 자동 편입하지 않으므로
+처음 실행하기 전에 [기존 데이터 보존 및 baseline 절차](docs/database-migration.md)를 확인하세요.

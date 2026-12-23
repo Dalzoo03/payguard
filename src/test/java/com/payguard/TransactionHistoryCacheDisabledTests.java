@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.jayway.jsonpath.JsonPath;
 
 /** 캐시를 끄면 거래내역 조회·무효화가 Redis를 전혀 호출하지 않고 DB 결과로 응답한다. */
+@org.springframework.test.context.ContextConfiguration(initializers = com.payguard.support.ContainerDatabase.class)
 @SpringBootTest(properties = "payguard.cache.tx-history.enabled=false")
 @AutoConfigureMockMvc
 class TransactionHistoryCacheDisabledTests {

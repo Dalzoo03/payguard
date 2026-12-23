@@ -29,6 +29,7 @@ import com.payguard.external.OutboxWorker;
 import com.payguard.transaction.MoneyTransactionRepository;
 
 /** 거래내역 Redis 캐시: 히트, 커밋 후 무효화, 소유권 검증 순서. */
+@org.springframework.test.context.ContextConfiguration(initializers = com.payguard.support.ContainerDatabase.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 class TransactionHistoryCacheTests {

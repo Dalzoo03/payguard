@@ -36,6 +36,7 @@ import com.payguard.ledger.LedgerEntry;
 import com.payguard.ledger.LedgerEntryRepository;
 
 /** 스케줄러는 build.gradle에서 꺼 두고 작업자를 직접 호출한다. 기본 최대 시도 횟수는 5회다. */
+@org.springframework.test.context.ContextConfiguration(initializers = com.payguard.support.ContainerDatabase.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 class ExternalTransferRecoveryTests {

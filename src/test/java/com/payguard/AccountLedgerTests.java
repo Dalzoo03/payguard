@@ -32,6 +32,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.payguard.auth.JwtTokenProvider;
 import com.payguard.ledger.LedgerEntryRepository;
 
+@org.springframework.test.context.ContextConfiguration(initializers = com.payguard.support.ContainerDatabase.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 class AccountLedgerTests {

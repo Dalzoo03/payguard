@@ -23,11 +23,8 @@ import com.payguard.bank.MockBankClient;
 import com.payguard.bank.MockBankClient.SendScenario;
 import com.payguard.external.OutboxWorker;
 
-/**
- * 정산·대사 통합 테스트. DB는 다른 테스트와 공유하므로, 이 테스트가 만든 거래의 created_at을 무작위 과거 날짜로 옮겨
- * 그 날짜만 집계·대사한다. 잔액 대사는 전체 계좌 대상이고 공유 DB에는 다른 테스트가 일부러 조작한 계좌(예: 잔액 오버플로
- * 테스트)가 남으므로, 불일치 검증은 이 테스트가 만든 계좌·거래로 한정한다. 잔액을 조작한 테스트는 끝에 원래 값으로 되돌린다.
- */
+/** 테스트별 빈 DB에서 고정된 업무일의 정산·대사와 재실행을 검증한다. */
+@org.springframework.test.context.ContextConfiguration(initializers = com.payguard.support.ContainerDatabase.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -40,7 +37,7 @@ class SettlementReconciliationTests {
 
 	@Test
 	void healthyDaySettlesExactlyAndReconcilesWithoutMismatchEvenWhenRerun() throws Exception {
-		LocalDate date = uniqueDate();
+		LocalDate date = businessDate();
 		long a = user(), b = user();
 		long accA = account(a), accB = account(b);
 		long dep = txId(deposit(a, accA, 10_000));
@@ -58,6 +55,7 @@ class SettlementReconciliationTests {
 		assertThat((Integer) JsonPath.read(settlement1, "$.totalCount")).isEqualTo(3);
 		assertThat(((Number) JsonPath.read(settlement1, "$.totalAmount")).longValue()).isEqualTo(15_500);
 		assertThat((String) JsonPath.read(settlement1, "$.status")).isEqualTo("COMPLETED");
+		assertThat(((Number) JsonPath.read(recon1, "$.mismatchCount")).longValue()).isZero();
 		assertThat(mine(recon1, List.of(accA, accB), List.of(dep, tr, ext))).isEmpty();
 
 		// 재실행: 같은 결과, 날짜별 1행.
@@ -70,7 +68,7 @@ class SettlementReconciliationTests {
 
 	@Test
 	void corruptedBalanceIsReportedButNotOverwrittenAndRerunDoesNotDuplicate() throws Exception {
-		LocalDate date = uniqueDate();
+		LocalDate date = businessDate();
 		long u = user();
 		long acc = account(u);
 		moveTo(date, txId(deposit(u, acc, 10_000)));
@@ -97,7 +95,7 @@ class SettlementReconciliationTests {
 
 	@Test
 	void bankSuccessForInternallyFailedTransferIsExternalMismatch() throws Exception {
-		LocalDate date = uniqueDate();
+		LocalDate date = businessDate();
 		long u = user();
 		long acc = account(u);
 		long dep = txId(deposit(u, acc, 10_000));
@@ -128,7 +126,7 @@ class SettlementReconciliationTests {
 
 	@Test
 	void completedTransferWithoutBankRecordIsExternalMismatch() throws Exception {
-		LocalDate date = uniqueDate();
+		LocalDate date = businessDate();
 		long u = user();
 		long acc = account(u);
 		long dep = txId(deposit(u, acc, 10_000));
@@ -152,7 +150,7 @@ class SettlementReconciliationTests {
 
 	@Test
 	void completedTransactionWithUnbalancedLedgerIsLedgerImbalance() throws Exception {
-		LocalDate date = uniqueDate();
+		LocalDate date = businessDate();
 		long u = user();
 		long acc = account(u);
 		long dep = txId(deposit(u, acc, 10_000));
@@ -203,18 +201,8 @@ class SettlementReconciliationTests {
 		return jdbc.queryForObject(sql, Long.class, date.toString());
 	}
 
-	/**
-	 * 공유 DB에서 아직 쓰이지 않은 과거 날짜를 결정적으로 고른다. 1990~2000년 구간에서 정산·대사·거래가 쓴 가장 늦은 날짜
-	 * 다음(시간대 차이 여유로 +2일)을 쓴다. 이전 실행이 무작위로 남긴 날짜와도 겹치지 않는다.
-	 */
-	private LocalDate uniqueDate() {
-		String max = jdbc.queryForObject("""
-				SELECT GREATEST(
-				  COALESCE((SELECT MAX(settlement_date) FROM settlements WHERE settlement_date BETWEEN '1990-01-01' AND '2000-12-31'), '1990-01-01'),
-				  COALESCE((SELECT MAX(report_date) FROM reconciliation_reports WHERE report_date BETWEEN '1990-01-01' AND '2000-12-31'), '1990-01-01'),
-				  COALESCE((SELECT MAX(DATE(created_at)) FROM transactions WHERE created_at BETWEEN '1990-01-01' AND '2000-12-31'), '1990-01-01'))
-				""", String.class);
-		return LocalDate.parse(max.substring(0, 10)).plusDays(2);
+	private LocalDate businessDate() {
+		return LocalDate.of(2025, 1, 15);
 	}
 
 	private long user() throws Exception {

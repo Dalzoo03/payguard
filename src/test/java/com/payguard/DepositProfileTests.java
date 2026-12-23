@@ -22,7 +22,8 @@ import com.jayway.jsonpath.JsonPath;
 class DepositProfileTests {
 
 	@Nested
-	@SpringBootTest(properties = "payguard.jwt.secret=prod-profile-test-secret-0123456789abcdef")
+	@org.springframework.test.context.ContextConfiguration(initializers = com.payguard.support.ContainerDatabase.class)
+@SpringBootTest(properties = "payguard.jwt.secret=prod-profile-test-secret-0123456789abcdef")
 	@AutoConfigureMockMvc
 	@ActiveProfiles("prod")
 	class Prod {
@@ -46,7 +47,8 @@ class DepositProfileTests {
 	}
 
 	@Nested
-	@SpringBootTest
+	@org.springframework.test.context.ContextConfiguration(initializers = com.payguard.support.ContainerDatabase.class)
+@SpringBootTest
 	@AutoConfigureMockMvc
 	@ActiveProfiles("test")
 	class TestProfile {
